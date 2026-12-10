@@ -1,0 +1,7 @@
+name = "amsterdam-transit-feed"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Restrict to your GitHub Pages origin, e.g. "https://<username>.github.io" ("*" allows any site).
+ALLOWED_ORIGINS = "*"

@@ -1,0 +1,63 @@
+name: Build & deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  # Rebuild the timetable data every night (02:15 UTC = after 03:00 in Amsterdam).
+  schedule:
+    - cron: '15 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build timetable & route data (OVapi GTFS)
+        run: node scripts/build-data.ts
+
+      - name: Point the app at the feed relay
+        env:
+          FEED_RELAY_URL: ${{ vars.FEED_RELAY_URL }}
+        run: |
+          if [ -z "$FEED_RELAY_URL" ]; then
+            echo "::warning::Repository variable FEED_RELAY_URL is not set: live vehicles won't load. See README (Deploying)."
+          fi
+          node -e 'require("fs").writeFileSync("public/config.json", JSON.stringify({ feedRelay: process.env.FEED_RELAY_URL || "" }))'
+
+      - name: Build app
+        run: npx ng build --base-href "/${{ github.event.repository.name }}/"
+
+      - name: SPA fallback
+        run: cp dist/amsterdam-transit-live/browser/index.html dist/amsterdam-transit-live/browser/404.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/amsterdam-transit-live/browser
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

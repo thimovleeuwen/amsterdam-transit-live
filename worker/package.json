@@ -1,0 +1,1 @@
+{"name":"amsterdam-transit-feed","private":true,"scripts":{"dev":"wrangler dev","deploy":"wrangler deploy"},"devDependencies":{"@cloudflare/workers-types":"^5.20261209.1","wrangler":"^4.173.1"}}

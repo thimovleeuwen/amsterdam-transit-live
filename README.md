@@ -1,0 +1,73 @@
+# Amsterdam Transit Live
+
+Angular dashboard with an animated 3D map of Amsterdam showing live buses and ferries as 3D models, built on open public-transport data.
+Click a vehicle for a countdown to its next stop, that stop's departure time, and the whole route with the vehicle's position on it.
+Hold ⌘ (Ctrl on Windows/Linux) and drag to tilt and rotate the 3D view.
+
+## Run locally
+
+```bash
+npm install
+npm start          # builds public/data once (a few minutes), then opens the dev server
+```
+
+`npm run build:data` refreshes the timetable data (it's built for one service day).
+Requires Node ≥ 22.18 (the data script runs its TypeScript directly).
+
+Locally the dev server proxies `/feed/*` to OVapi, so no relay is needed.
+
+## How it works
+
+Everything runs in the browser; the site is fully static.
+
+| Piece | Where | What |
+|---|---|---|
+| Static network data | `public/data/` built by `scripts/build-data.ts` (nightly in GitHub Actions) | Bus and ferry routes, stops, simplified street shapes, ferry timetables (`network.json`) and per-route bus timetables (`stoptimes/`), extracted from the national GTFS `https://gtfs.ovapi.nl/nl/gtfs-nl.zip` via HTTP range requests. |
+| Live data | `https://gtfs.ovapi.nl/nl/vehiclePositions.pb` and `tripUpdates.pb` (OVapi GTFS-realtime, NDOV open data) | Fetched through a small CORS relay (`worker/`, a Cloudflare Worker), because the feeds send no CORS headers. The worker caches them for 10 s / 30 s, so all visitors share one upstream request. |
+| Engine | `src/app/engine/` | Decodes the protobuf feeds, keeps Amsterdam buses and ferries, predicts paths, estimates ferries, builds trip details. |
+
+**Real-time movement:** buses report GPS only every 20–60 s. Between fixes the engine predicts each
+vehicle's path along its route's street geometry (GTFS `shapes.txt`), timed by the live stop predictions
+(arrive, dwell, depart). The map moves vehicles along that path every frame and blends out the
+difference when a new fix arrives, so they drive smoothly instead of jumping. Vehicles without a route
+match fall back to easing between fixes.
+
+**Ferries:** GVB ferries (F1–F7, F20–F22) currently publish no GPS in the open feed, so their positions
+are *estimated from the timetable* (dashed markers). If live ferry positions show up in the feed, they
+replace the estimate for that line automatically.
+
+If a bus trip has no live predictions, its route and times come from the timetable (marked "Timetable times").
+
+Map: [OpenFreeMap](https://openfreemap.org) vector tiles (OpenStreetMap data, 3D building heights) rendered with MapLibre GL;
+vehicles are procedural three.js models drawn in a MapLibre custom layer. Bus colours roughly follow operator liveries.
+
+## Deploying (GitHub Pages + Cloudflare Worker)
+
+1. **Feed relay:** deploy the worker once (free Cloudflare account):
+   ```bash
+   cd worker
+   npm install
+   npx wrangler login
+   npx wrangler deploy
+   ```
+   Note the URL it prints (`https://amsterdam-transit-feed.<you>.workers.dev`). Optionally set
+   `ALLOWED_ORIGINS` in `worker/wrangler.toml` to your Pages origin and deploy again.
+2. **Repository variable:** in GitHub → Settings → Secrets and variables → Actions → *Variables*, add
+   `FEED_RELAY_URL` with the worker URL.
+3. **Pages:** Settings → Pages → Source: *GitHub Actions*.
+4. Push to `main` (or run the workflow by hand). `.github/workflows/deploy.yml` builds the data and the
+   app and publishes it; it also runs every night to refresh the timetable data.
+
+## Layout
+
+- `scripts/` – `build-data.ts` (static data), GTFS range-request reader, timetable extraction
+- `worker/` – Cloudflare Worker: CORS relay + shared cache for the realtime feeds
+- `src/app/engine/` – in-browser engine (`engine.ts`), network data loader, path prediction (`motion.ts`)
+- `src/app/services/` – refresh loop (`vehicle.service.ts`, every 10 s) and selected trip (`trip.service.ts`)
+- `src/app/components/transit-map.ts` – MapLibre 3D map, route drawing, labels, camera (intro, orbit, follow, ⌘-drag)
+- `src/app/map/vehicle-layer.ts` – three.js custom layer: animated vehicles, picking
+- `src/app/map/models.ts` – low-poly bus and ferry models
+- `src/app/components/trip-panel.*` – next stop countdown, departure, route timeline
+- `src/app/app.*` – dashboard: stats, filters (type, operator, search), line list
+
+Data: OVapi / NDOV open data. Map data © OpenStreetMap contributors.

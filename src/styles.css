@@ -1,0 +1,74 @@
+/* GVB-inspired palette: deep navy + transit blue on white, warm yellow highlight. */
+:root {
+  --gvb-navy: #06214f;
+  --gvb-blue: #0a4aa6;
+  --gvb-bright: #1d74d8;
+  --gvb-sky: #eaf2fc;
+  --highlight: #ffb000;
+
+  --surface-0: #f2f5f9;
+  --surface-1: #ffffff;
+  --surface-2: #eef2f7;
+  --border: #dde3ec;
+  --text-primary: #0d1b2e;
+  --text-secondary: #5d6b7e;
+  --muted-line: #b9c2cf;
+  --accent: var(--gvb-blue);
+  --bus: #0a4aa6;
+  --ferry: #f47230;
+  --good: #0a8f22;
+  --critical: #d62828;
+  --shadow: 0 1px 2px rgb(6 33 79 / 8%), 0 4px 16px rgb(6 33 79 / 8%);
+  --shadow-lg: 0 2px 6px rgb(6 33 79 / 12%), 0 12px 40px rgb(6 33 79 / 18%);
+  --radius: 10px;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--surface-0);
+  color: var(--text-primary);
+  font: 14px/1.4 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input { font: inherit; color: inherit; }
+
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+
+/* ---------- floating line badges above the 3D vehicles (MapLibre markers) */
+
+.vmarker { z-index: 1; }
+.vlabel {
+  min-width: 26px; height: 20px; padding: 0 6px;
+  border: 0; border-radius: 10px;
+  display: grid; place-items: center;
+  font: 700 11px/1 Inter, system-ui, sans-serif; letter-spacing: -0.02em;
+  color: #fff; background: var(--bus);
+  box-shadow: 0 0 0 2px #fff, 0 2px 6px rgb(6 33 79 / 35%);
+  cursor: pointer; white-space: nowrap;
+  transition: transform 0.15s ease;
+  transform-origin: 50% 100%;
+}
+.vlabel:hover { transform: scale(1.15); }
+.vlabel-ferry { background: var(--ferry); border-radius: 5px; }
+.vlabel-scheduled { background: #fff; color: var(--text-primary); outline: 2px dashed var(--ferry); outline-offset: -2px; }
+.vlabel-selected {
+  transform: scale(1.3);
+  background: var(--highlight); color: var(--gvb-navy);
+  box-shadow: 0 0 0 2px var(--gvb-navy), 0 3px 10px rgb(6 33 79 / 45%);
+}
+.vlabel-selected:hover { transform: scale(1.35); }
+
+.maplibregl-ctrl-group { border-radius: 10px !important; box-shadow: var(--shadow) !important; }
+.maplibregl-ctrl-attrib { font-size: 11px; }
+
+/* ⌘/Ctrl + drag changes the camera angle */
+.angle-ready .maplibregl-canvas-container.maplibregl-interactive,
+.angle-ready .maplibregl-canvas { cursor: move !important; }
+.angle-dragging .maplibregl-canvas-container.maplibregl-interactive,
+.angle-dragging .maplibregl-canvas { cursor: grabbing !important; }

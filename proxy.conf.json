@@ -1,0 +1,8 @@
+{
+  "/feed": {
+    "target": "https://gtfs.ovapi.nl",
+    "secure": true,
+    "changeOrigin": true,
+    "pathRewrite": { "^/feed": "/nl" }
+  }
+}
