@@ -48,7 +48,7 @@ vehicles are procedural three.js models drawn in a MapLibre custom layer. Bus co
    cd worker
    npm install
    npx wrangler login
-   npx wrangler deploy
+   npx wrangler deploy --config wrangler.toml
    ```
    Note the URL it prints (`https://amsterdam-transit-feed.<you>.workers.dev`). Optionally set
    `ALLOWED_ORIGINS` in `worker/wrangler.toml` to your Pages origin and deploy again.
