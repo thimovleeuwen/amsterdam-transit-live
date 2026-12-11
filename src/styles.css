@@ -15,6 +15,7 @@
   --muted-line: #b9c2cf;
   --accent: var(--gvb-blue);
   --bus: #0a4aa6;
+  --tram: #c2187a;
   --ferry: #f47230;
   --good: #0a8f22;
   --critical: #d62828;
@@ -55,6 +56,7 @@ button, input { font: inherit; color: inherit; }
   transform-origin: 50% 100%;
 }
 .vlabel:hover { transform: scale(1.15); }
+.vlabel-tram { background: var(--tram); border-radius: 3px; }
 .vlabel-ferry { background: var(--ferry); border-radius: 5px; }
 .vlabel-scheduled { background: #fff; color: var(--text-primary); outline: 2px dashed var(--ferry); outline-offset: -2px; }
 .vlabel-selected {
@@ -72,3 +74,10 @@ button, input { font: inherit; color: inherit; }
 .angle-ready .maplibregl-canvas { cursor: move !important; }
 .angle-dragging .maplibregl-canvas-container.maplibregl-interactive,
 .angle-dragging .maplibregl-canvas { cursor: grabbing !important; }
+
+/* Phones: map controls go top-right, clear of the bottom sheets */
+@media (max-width: 900px) {
+  html, body { overflow: hidden; overscroll-behavior: none; }
+  .maplibregl-ctrl-bottom-right { top: calc(10px + env(safe-area-inset-top)); bottom: auto; }
+  .maplibregl-ctrl-bottom-left { display: none; }
+}

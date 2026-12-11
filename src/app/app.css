@@ -49,17 +49,18 @@ h1 { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -0.01em; }
   flex: 1; min-height: 0;
 }
 
-.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .tile {
-  display: flex; flex-direction: column; gap: 2px;
-  padding: 10px 12px; border-radius: var(--radius);
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  padding: 9px 9px; border-radius: var(--radius);
   background: var(--gvb-sky);
 }
 .tile-label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
-.tile-value { font-size: 26px; font-weight: 800; color: var(--gvb-navy); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.tile-value { font-size: 23px; font-weight: 800; color: var(--gvb-navy); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
 .tile-note { font-size: 11px; color: var(--text-secondary); }
 
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--bus); flex: none; }
+.swatch-tram { background: var(--tram); border-radius: 1px; }
 .swatch-ferry { background: var(--ferry); border-radius: 3px; }
 
 .notice {
@@ -79,7 +80,7 @@ h1 { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -0.01em; }
 
 .filters { display: flex; flex-direction: column; gap: 8px; }
 
-.segmented { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; border-radius: 9px; background: var(--surface-2); }
+.segmented { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 3px; border-radius: 9px; background: var(--surface-2); }
 .segmented button {
   display: flex; align-items: center; justify-content: center; gap: 6px;
   padding: 6px; border: 0; border-radius: 7px; background: transparent;
@@ -135,6 +136,7 @@ h2 { margin: 0 0 6px; font-size: 12px; font-weight: 800; text-transform: upperca
   border-radius: 12px; font-size: 12px; font-weight: 800; color: #fff;
   background: var(--bus);
 }
+.pill-tram { background: var(--tram); border-radius: 3px; }
 .pill-ferry { background: var(--ferry); border-radius: 6px; }
 .pill-scheduled { background: var(--surface-1); color: var(--text-primary); outline: 2px dashed var(--ferry); outline-offset: -2px; }
 
@@ -147,7 +149,7 @@ h2 { margin: 0 0 6px; font-size: 12px; font-weight: 800; text-transform: upperca
 
 /* ---------- map */
 
-.map-wrap { position: relative; min-width: 0; overflow: hidden; }
+.map-wrap { position: relative; min-width: 0; overflow: clip; }
 .map { position: absolute; inset: 0; }
 
 .map-tools {
@@ -191,6 +193,7 @@ h2 { margin: 0 0 6px; font-size: 12px; font-weight: 800; text-transform: upperca
   display: inline-grid; place-items: center;
   font-size: 10px; font-weight: 800; color: #fff; background: var(--bus);
 }
+.lg-tram { background: var(--tram); border-radius: 2px; }
 .lg-ferry { background: var(--ferry); border-radius: 4px; }
 .lg-scheduled { background: #fff; color: var(--text-primary); outline: 2px dashed var(--ferry); outline-offset: -2px; }
 
@@ -202,15 +205,85 @@ h2 { margin: 0 0 6px; font-size: 12px; font-weight: 800; text-transform: upperca
 }
 .trip ::ng-deep .card { pointer-events: auto; }
 
-/* ---------- small screens: map on top, panel below */
+/* ---------- phones & small tablets: full-screen map, dashboard as a draggable bottom sheet */
+
+.grip { display: none; }
 
 @media (max-width: 900px) {
-  :host { height: auto; }
-  .layout { grid-template-columns: 1fr; grid-template-rows: 70vh auto; }
-  .map-wrap { grid-row: 1; }
-  .panel { grid-row: 2; border-right: 0; overflow: visible; }
-  .lines ul { max-height: 50vh; }
-  .trip { left: 12px; right: 12px; width: auto; top: auto; bottom: 12px; max-height: 60%; }
+  :host { height: 100dvh; overflow: clip; }
+  /* clip (not hidden): a hidden-overflow box can still be scrolled by focus/scrollIntoView */
+  .layout { display: block; position: relative; height: 100%; overflow: clip; }
+  .map-wrap { position: absolute; inset: 0; }
+
+  .panel {
+    position: absolute; z-index: 5; left: 0; right: 0; bottom: 0;
+    height: calc(var(--sheet-h) + env(safe-area-inset-bottom));
+    border-right: 0; border-radius: 18px 18px 0 0;
+    box-shadow: 0 -6px 24px rgb(6 33 79 / 22%);
+    transition: height 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), transform 0.28s ease;
+  }
+  .sheet-dragging .panel { transition: none; }
+  .has-trip .panel { transform: translateY(105%); }
+
+  .brand {
+    position: relative; padding: 20px 16px 12px; gap: 10px;
+    touch-action: none; cursor: grab; user-select: none;
+    border-radius: 18px 18px 0 0;
+  }
+  .grip {
+    display: block; position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
+    width: 44px; height: 5px; padding: 0; border: 0; border-radius: 3px;
+    background: rgb(255 255 255 / 55%); cursor: grab;
+  }
+  .grip::before { content: ""; position: absolute; inset: -12px -20px; } /* bigger touch target */
+  .brand-mark svg { width: 26px; height: 26px; }
+  h1 { font-size: 16px; }
+  .subtitle { font-size: 11px; }
+
+  .panel-body {
+    overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+    padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
+    gap: 12px;
+  }
+  .panel[data-sheet="peek"] .panel-body { overflow: hidden; }
+  .lines { flex: none; }
+  .lines ul { overflow: visible; }
+  .foot { display: none; }
+
+  .tile { padding: 7px 8px; gap: 0; }
+  .tile-label { font-size: 11px; gap: 4px; }
+  .tile-value { font-size: 20px; }
+  .tile-note { display: none; }
+
+  /* Comfortable touch targets */
+  .segmented button { padding: 9px 6px; }
+  .search input { padding: 11px 12px; font-size: 16px; } /* 16px stops iOS zooming in */
+  .chip { padding: 7px 12px; font-size: 13px; }
+  .line-row { padding: 9px 6px; }
+
+  .map-tools { top: calc(10px + env(safe-area-inset-top)); left: 10px; }
+  .tool { padding: 9px 12px; }
   .legend { display: none; }
-  .tool-hint { display: none; }
+  .hide-touch { display: none; }
+
+  .trip {
+    position: absolute; z-index: 6; left: 0; right: 0; top: auto; bottom: 0; width: auto;
+    height: calc(52dvh + env(safe-area-inset-bottom));
+    animation: sheet-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .trip ::ng-deep .card {
+    height: 100%; border-radius: 18px 18px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    box-shadow: 0 -6px 24px rgb(6 33 79 / 22%);
+  }
+  /* The stop list scrolls; header and Fly to / Follow buttons always stay visible. */
+  .trip ::ng-deep .timeline { min-height: 0; flex: 1 1 0; }
 }
+
+@keyframes sheet-in { from { transform: translateY(100%); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .panel, .trip { transition: none !important; animation: none !important; }
+}
+
+/* Touch devices of any size: no keyboard hint */
+@media (hover: none) { .hide-touch { display: none; } }

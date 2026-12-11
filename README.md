@@ -1,8 +1,9 @@
 # Amsterdam Transit Live
 
-Angular dashboard with an animated 3D map of Amsterdam showing live buses and ferries as 3D models, built on open public-transport data.
+Angular dashboard with an animated 3D map of Amsterdam showing live buses, trams and ferries as 3D models, built on open public-transport data.
 Click a vehicle for a countdown to its next stop, that stop's departure time, and the whole route with the vehicle's position on it.
-Hold ⌘ (Ctrl on Windows/Linux) and drag to tilt and rotate the 3D view.
+Hold ⌘ (Ctrl on Windows/Linux) and drag to tilt and rotate the 3D view; on phones use two fingers.
+On phones the dashboard is a bottom sheet over a full-screen map (drag or tap its header).
 
 ## Run locally
 
@@ -22,11 +23,11 @@ Everything runs in the browser; the site is fully static.
 
 | Piece | Where | What |
 |---|---|---|
-| Static network data | `public/data/` built by `scripts/build-data.ts` (nightly in GitHub Actions) | Bus and ferry routes, stops, simplified street shapes, ferry timetables (`network.json`) and per-route bus timetables (`stoptimes/`), extracted from the national GTFS `https://gtfs.ovapi.nl/nl/gtfs-nl.zip` via HTTP range requests. |
+| Static network data | `public/data/` built by `scripts/build-data.ts` (nightly in GitHub Actions) | Bus, tram and ferry routes, stops, simplified street shapes, ferry timetables (`network.json`) and per-route bus and tram timetables (`stoptimes/`), extracted from the national GTFS `https://gtfs.ovapi.nl/nl/gtfs-nl.zip` via HTTP range requests. |
 | Live data | `https://gtfs.ovapi.nl/nl/vehiclePositions.pb` and `tripUpdates.pb` (OVapi GTFS-realtime, NDOV open data) | Fetched through a small CORS relay (`worker/`, a Cloudflare Worker), because the feeds send no CORS headers. The worker caches them for 10 s / 30 s, so all visitors share one upstream request. |
-| Engine | `src/app/engine/` | Decodes the protobuf feeds, keeps Amsterdam buses and ferries, predicts paths, estimates ferries, builds trip details. |
+| Engine | `src/app/engine/` | Decodes the protobuf feeds, keeps Amsterdam buses, trams and ferries, predicts paths, estimates ferries, builds trip details. |
 
-**Real-time movement:** buses report GPS only every 20–60 s. Between fixes the engine predicts each
+**Real-time movement:** buses and trams report GPS only every 20–60 s. Between fixes the engine predicts each
 vehicle's path along its route's street geometry (GTFS `shapes.txt`), timed by the live stop predictions
 (arrive, dwell, depart). The map moves vehicles along that path every frame and blends out the
 difference when a new fix arrives, so they drive smoothly instead of jumping. Vehicles without a route
@@ -66,7 +67,7 @@ vehicles are procedural three.js models drawn in a MapLibre custom layer. Bus co
 - `src/app/services/` – refresh loop (`vehicle.service.ts`, every 10 s) and selected trip (`trip.service.ts`)
 - `src/app/components/transit-map.ts` – MapLibre 3D map, route drawing, labels, camera (intro, orbit, follow, ⌘-drag)
 - `src/app/map/vehicle-layer.ts` – three.js custom layer: animated vehicles, picking
-- `src/app/map/models.ts` – low-poly bus and ferry models
+- `src/app/map/models.ts` – low-poly bus, tram and ferry models
 - `src/app/components/trip-panel.*` – next stop countdown, departure, route timeline
 - `src/app/app.*` – dashboard: stats, filters (type, operator, search), line list
 

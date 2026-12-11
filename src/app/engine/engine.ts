@@ -14,7 +14,7 @@ import { transit_realtime } from 'gtfs-realtime-bindings';
 import type { PathPoint, TripDetails, TripStop, Vehicle, VehiclesResponse } from '../models/vehicle';
 import { AMSTERDAM_BBOX, bearingDegrees, distanceMeters, inBbox } from './geo';
 import { Polyline, buildPath, stopDistances } from './motion';
-import { Network, isBusType, isFerryType } from './network';
+import { Network, isBusType, isFerryType, isTramType } from './network';
 import type { StopTimeRow } from './network-format';
 import { amsterdamDate, amsterdamSecondsOfDay, dayIndex, serviceTimeToEpoch } from './time';
 
@@ -138,7 +138,7 @@ export class TransitEngine {
       if (!v || !pos || !routeId) continue;
       const route = net.route(routeId);
       if (!route) continue;
-      const kind = isBusType(route.type) ? 'bus' : isFerryType(route.type) ? 'ferry' : null;
+      const kind = isBusType(route.type) ? 'bus' : isTramType(route.type) ? 'tram' : isFerryType(route.type) ? 'ferry' : null;
       if (!kind || !inBbox(pos.latitude, pos.longitude, AMSTERDAM_BBOX)) continue;
       const timestamp = Number(v.timestamp ?? feed.header.timestamp ?? 0);
       if (now - timestamp > MAX_AGE_S) continue;

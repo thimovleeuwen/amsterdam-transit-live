@@ -2,6 +2,7 @@ import type { FerryTripRow, NetworkFile, RouteRow, StopRow, StopTimeRow, StopTim
 
 export const isBusType = (t: number) => t === 3 || (t >= 700 && t < 800);
 export const isFerryType = (t: number) => t === 4 || t === 1000 || t === 1200;
+export const isTramType = (t: number) => t === 0 || (t >= 900 && t < 1000);
 
 export interface Route { agency: string; shortName: string; longName: string; type: number }
 export interface Stop { name: string; lat: number; lon: number }

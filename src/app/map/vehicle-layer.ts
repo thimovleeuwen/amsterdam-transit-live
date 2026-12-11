@@ -8,7 +8,7 @@
 import * as maplibregl from 'maplibre-gl';
 import { type CustomLayerInterface, type CustomRenderMethodInput, type Map as MlMap } from 'maplibre-gl';
 import * as THREE from 'three';
-import { Vehicle } from '../models/vehicle';
+import { Vehicle, VehicleKind } from '../models/vehicle';
 import { createSelectionRing, createVehicleModel } from './models';
 
 const ORIGIN: [number, number] = [4.9, 52.37];
@@ -182,9 +182,8 @@ export class VehicleLayer implements CustomLayerInterface {
   }
 
   /** Screen height in px of a vehicle's roof above its footprint (for label placement). */
-  roofHeightPx(kind: 'bus' | 'ferry', lat: number): number {
-    const s = this.sizeFactor();
-    const heightM = kind === 'ferry' ? 8.5 * Math.min(s, 5) : 3.4 * s;
+  roofHeightPx(kind: VehicleKind, lat: number): number {
+    const heightM = (kind === 'ferry' ? 8.5 : kind === 'tram' ? 3.6 : 3.4) * this.kindScale(kind);
     const metersPerPx = (40_075_016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * Math.pow(2, this.map.getZoom()));
     return (heightM / metersPerPx) * Math.sin((this.map.getPitch() * Math.PI) / 180);
   }
@@ -193,6 +192,12 @@ export class VehicleLayer implements CustomLayerInterface {
   sizeFactor(): number {
     const z = this.map.getZoom();
     return Math.min(14, Math.max(1, Math.pow(2, 16.2 - z)));
+  }
+
+  /** Exaggeration per vehicle type: long trams and ferries grow less, or they'd cover whole streets. */
+  kindScale(kind: VehicleKind): number {
+    const s = this.sizeFactor();
+    return kind === 'ferry' ? Math.min(s, 5) : kind === 'tram' ? Math.min(s, 6) : s;
   }
 
   /** Vehicle nearest to a screen point, within `radius` px of its footprint or roof. */
@@ -243,7 +248,7 @@ export class VehicleLayer implements CustomLayerInterface {
       }
       t.obj.position.set(t.x, t.vehicle.kind === 'ferry' ? 0 : 0.05 * s, t.z);
       t.obj.rotation.y = (-t.heading * Math.PI) / 180;
-      const scale = t.vehicle.kind === 'ferry' ? Math.min(s, 5) : s;
+      const scale = this.kindScale(t.vehicle.kind);
       t.obj.scale.setScalar(scale);
       if (t.vehicle.kind === 'ferry') {
         // gentle bobbing on the IJ
@@ -254,7 +259,7 @@ export class VehicleLayer implements CustomLayerInterface {
     const sel = this.selectedId ? this.tracks.get(this.selectedId) : undefined;
     this.ring.visible = !!sel;
     if (sel) {
-      const r = (sel.vehicle.kind === 'ferry' ? 26 * Math.min(s, 5) : 11 * s) * (1 + 0.08 * Math.sin(now / 250));
+      const r = (sel.vehicle.kind === 'ferry' ? 26 : sel.vehicle.kind === 'tram' ? 19 : 11) * this.kindScale(sel.vehicle.kind) * (1 + 0.08 * Math.sin(now / 250));
       this.ring.position.set(sel.x, 0.3, sel.z);
       this.ring.scale.setScalar(r);
     }

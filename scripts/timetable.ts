@@ -52,6 +52,7 @@ export interface Timetable {
 
 export const isBusType = (t: number) => t === 3 || (t >= 700 && t < 800);
 export const isFerryType = (t: number) => t === 4 || t === 1000 || t === 1200;
+export const isTramType = (t: number) => t === 0 || (t >= 900 && t < 1000);
 
 /** YYYYMMDD in Europe/Amsterdam, offset by `days`. */
 export function amsterdamDate(offsetDays = 0, now = Date.now()): string {
@@ -95,7 +96,7 @@ export async function loadTimetable(
   onPartial?: (partial: Timetable) => void,
 ): Promise<Timetable> {
   const today = amsterdamDate(0);
-  const cacheFile = path.join(CACHE_DIR, `timetable-v5-${today}.json`);
+  const cacheFile = path.join(CACHE_DIR, `timetable-v6-${today}.json`);
   try {
     const cached = JSON.parse(await readFile(cacheFile, 'utf8')) as Timetable;
     log(`Timetable loaded from cache (${today})`);
@@ -133,7 +134,7 @@ export async function loadTimetable(
     const dates = serviceDates.get(r['service_id']);
     const route = routes[r['route_id']];
     if (!dates || !route) continue;
-    if (isBusType(route.type) || isFerryType(route.type)) {
+    if (isBusType(route.type) || isTramType(route.type) || isFerryType(route.type)) {
       headsigns[r['trip_id']] = r['trip_headsign'];
       allTripRoutes.set(r['trip_id'], r['route_id']);
       if (r['shape_id']) allTripShapes.set(r['trip_id'], r['shape_id']);
@@ -144,7 +145,7 @@ export async function loadTimetable(
       });
     }
   }
-  log(`active bus/ferry trips: ${Object.keys(headsigns).length} (ferry: ${ferryTripMeta.size})`);
+  log(`active bus/tram/ferry trips: ${Object.keys(headsigns).length} (ferry: ${ferryTripMeta.size})`);
 
   const stops: Record<string, StopInfo> = {};
   for await (const r of csvRecords(zip, 'stops.txt')) {
@@ -204,7 +205,7 @@ export async function loadTimetable(
   }
 
   flushBus();
-  log(`bus trips serving Amsterdam: ${Object.keys(busTrips).length}`);
+  log(`bus + tram trips serving Amsterdam: ${Object.keys(busTrips).length}`);
 
   const ferryTrips: FerryTrip[] = [];
   for (const trip of ferryTripMeta.values()) {

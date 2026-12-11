@@ -9,7 +9,7 @@
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { FerryTripRow, NetworkFile, RouteRow, StopRow, StopTimesFile, TripRow } from '../src/app/engine/network-format.ts';
-import { isBusType, isFerryType, loadTimetable } from './timetable.ts';
+import { isBusType, isFerryType, isTramType, loadTimetable } from './timetable.ts';
 
 const OUT_DIR = path.join(import.meta.dirname, '..', 'public', 'data');
 const log = (msg: string) => console.log(`[data] ${msg}`);
@@ -24,10 +24,10 @@ if (process.argv.includes('--if-missing')) {
 
 const tt = await loadTimetable(log);
 
-// ---- routes: only bus and ferry routes are relevant
+// ---- routes: only bus, tram and ferry routes are relevant
 const routes: Record<string, RouteRow> = {};
 for (const [id, r] of Object.entries(tt.routes)) {
-  if (isBusType(r.type) || isFerryType(r.type)) routes[id] = [r.agency, r.shortName, r.longName, r.type];
+  if (isBusType(r.type) || isTramType(r.type) || isFerryType(r.type)) routes[id] = [r.agency, r.shortName, r.longName, r.type];
 }
 
 // ---- trips we keep: bus trips serving Amsterdam + Amsterdam ferry trips

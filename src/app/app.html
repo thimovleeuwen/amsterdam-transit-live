@@ -1,12 +1,18 @@
-<div class="layout">
-  <aside class="panel" aria-label="Dashboard controls">
-    <header class="brand">
+<div class="layout" [class.has-trip]="!!selected()" [class.sheet-dragging]="sheetDragPx() !== null"
+     [style.--sheet-h.px]="sheetDragPx() ?? sheetHeightPx(sheet())">
+  <aside class="panel" aria-label="Dashboard controls" [attr.data-sheet]="sheet()">
+    <header class="brand" (pointerdown)="onSheetPointerDown($event)" (pointermove)="onSheetPointerMove($event)"
+            (pointerup)="onSheetPointerUp()" (pointercancel)="onSheetPointerUp()">
+      @if (isMobile()) {
+        <button type="button" class="grip" (click)="$event.stopPropagation()" (keydown.enter)="toggleSheet()"
+                [attr.aria-label]="sheet() === 'full' ? 'Collapse panel' : 'Expand panel'" [attr.aria-expanded]="sheet() !== 'peek'"></button>
+      }
       <div class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 32 32" width="32" height="32"><rect width="32" height="32" rx="8" fill="#fff"/><path d="M8 9h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V11a2 2 0 0 1 2-2Zm0 3v5h16v-5Z" fill="var(--gvb-blue)"/><circle cx="11" cy="24.5" r="2" fill="var(--gvb-navy)"/><circle cx="21" cy="24.5" r="2" fill="var(--gvb-navy)"/></svg>
       </div>
       <div class="brand-text">
         <h1>Amsterdam Transit Live</h1>
-        <p class="subtitle">Buses &amp; ferries in 3D, real time</p>
+        <p class="subtitle">Buses, trams &amp; ferries in 3D, real time</p>
       </div>
       <div class="live" [class.live-error]="error()" role="status">
         <span class="pulse" aria-hidden="true"></span>
@@ -19,6 +25,11 @@
         <div class="tile">
           <span class="tile-label"><span class="swatch swatch-bus" aria-hidden="true"></span>Buses</span>
           <span class="tile-value">{{ stats().buses | number }}</span>
+          <span class="tile-note">live GPS</span>
+        </div>
+        <div class="tile">
+          <span class="tile-label"><span class="swatch swatch-tram" aria-hidden="true"></span>Trams</span>
+          <span class="tile-value">{{ stats().trams | number }}</span>
           <span class="tile-note">live GPS</span>
         </div>
         <div class="tile">
@@ -48,6 +59,9 @@
           <button type="button" [attr.aria-pressed]="showBuses()" (click)="showBuses.set(!showBuses())">
             <span class="swatch swatch-bus" aria-hidden="true"></span>Buses
           </button>
+          <button type="button" [attr.aria-pressed]="showTrams()" (click)="showTrams.set(!showTrams())">
+            <span class="swatch swatch-tram" aria-hidden="true"></span>Trams
+          </button>
           <button type="button" [attr.aria-pressed]="showFerries()" (click)="showFerries.set(!showFerries())">
             <span class="swatch swatch-ferry" aria-hidden="true"></span>Ferries
           </button>
@@ -72,7 +86,7 @@
       <section class="lines" aria-label="Lines on the map">
         <div class="lines-head">
           <h2>Lines <span class="muted">({{ lines().length }})</span></h2>
-          @if (focusLine() || operatorFilter() || query() || !showBuses() || !showFerries()) {
+          @if (focusLine() || operatorFilter() || query() || !showBuses() || !showTrams() || !showFerries()) {
             <button type="button" class="link-btn" (click)="resetFilters()">Clear filters</button>
           }
         </div>
@@ -107,7 +121,7 @@
 
   <main class="map-wrap">
     <app-transit-map class="map" [vehicles]="filtered()" [selectedId]="selectedId()" [focusLine]="focusLine()"
-                     [trip]="trip()" [follow]="follow()" [orbit]="orbit()" [clockOffsetMs]="clockOffsetMs()"
+                     [trip]="trip()" [follow]="follow()" [orbit]="orbit()" [clockOffsetMs]="clockOffsetMs()" [insets]="mapInsets()"
                      (vehicleSelected)="select($event)" (userMoved)="onUserMoved()" (angleChanged)="orbit.set(false)" />
 
     <div class="map-tools" role="toolbar" aria-label="Map view">
@@ -116,11 +130,12 @@
         <span aria-hidden="true">⟳</span> Orbit
       </button>
       <button type="button" class="tool" (click)="resetFilters()">Reset view</button>
-      <span class="tool-hint"><kbd>{{ isMac ? '⌘' : 'Ctrl' }}</kbd> + drag to tilt &amp; rotate</span>
+      <span class="tool-hint hide-touch"><kbd>{{ isMac ? '⌘' : 'Ctrl' }}</kbd> + drag to tilt &amp; rotate</span>
     </div>
 
     <div class="legend" aria-label="Legend">
       <span><span class="lg lg-bus" aria-hidden="true">22</span>Bus</span>
+      <span><span class="lg lg-tram" aria-hidden="true">17</span>Tram</span>
       <span><span class="lg lg-ferry" aria-hidden="true">F3</span>Ferry</span>
       <span><span class="lg lg-ferry lg-scheduled" aria-hidden="true">F3</span>Timetable position</span>
       <span class="muted">{{ filtered().length }} on map · click a vehicle</span>

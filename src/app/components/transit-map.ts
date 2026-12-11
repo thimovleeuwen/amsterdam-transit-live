@@ -4,7 +4,7 @@ import {
 import * as maplibregl from 'maplibre-gl';
 import { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
 import type * as GeoJSON from 'geojson';
-import { TripDetails, Vehicle } from '../models/vehicle';
+import { TripDetails, Vehicle, VehicleKind } from '../models/vehicle';
 import { VehicleLayer } from '../map/vehicle-layer';
 
 // MapLibre v6 runs its tile parsing in a web worker shipped as a separate file (copied to /maplibre by angular.json).
@@ -14,11 +14,12 @@ const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 const CENTER: [number, number] = [4.9003, 52.3779];
 const HOME = { center: CENTER, zoom: 14.1, pitch: 60, bearing: -28 };
 
+const KIND_NAME: Record<VehicleKind, string> = { bus: 'Bus', tram: 'Tram', ferry: 'Ferry' };
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 
 @Component({
   selector: 'app-transit-map',
-  template: `<div #map class="map" role="application" aria-label="3D map of buses and ferries in Amsterdam"></div>`,
+  template: `<div #map class="map" role="application" aria-label="3D map of buses, trams and ferries in Amsterdam"></div>`,
   styles: `
     :host { display: block; position: relative; }
     .map { position: absolute; inset: 0; }
@@ -33,6 +34,8 @@ export class TransitMap implements OnDestroy {
   readonly orbit = input(false);
   /** Server clock minus browser clock (ms); vehicle paths are timed in server time. */
   readonly clockOffsetMs = input(0);
+  /** Screen space covered by panels (px); the camera centres within the rest. */
+  readonly insets = input<{ bottom: number; right: number }>({ bottom: 0, right: 0 });
   readonly vehicleSelected = output<string | null>();
   /** Emitted when the user grabs the map, which stops orbit / follow. */
   readonly userMoved = output<void>();
@@ -44,7 +47,7 @@ export class TransitMap implements OnDestroy {
   private map: MlMap | null = null;
   private readonly layer = new VehicleLayer();
   private ready = false;
-  private readonly labels = new Map<string, { marker: maplibregl.Marker; el: HTMLElement; key: string }>();
+  private readonly labels = new Map<string, { marker: maplibregl.Marker; el: HTMLElement; key: string; kind: VehicleKind }>();
   private raf = 0;
   private lastRouteDraw = 0;
   private readonly cleanup: (() => void)[] = [];
@@ -61,6 +64,10 @@ export class TransitMap implements OnDestroy {
       untracked(() => this.fitToLine(line));
     });
     effect(() => this.layer.setClockOffset(this.clockOffsetMs()));
+    effect(() => {
+      const { bottom, right } = this.insets();
+      if (this.map) this.map.easeTo({ padding: { top: 0, left: 0, bottom, right }, duration: 400 });
+    });
     effect(() => {
       const trip = this.trip();
       untracked(() => this.drawRoute(trip));
@@ -80,10 +87,15 @@ export class TransitMap implements OnDestroy {
       attributionControl: { compact: true, customAttribution: 'Transit data: <a href="https://ovapi.nl" target="_blank">OVapi</a>' },
     });
     this.map = map;
+    map.setPadding({ top: 0, left: 0, ...this.insets() });
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
     map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
 
     map.on('style.load', () => {
+      // On phones keep the attribution folded into its (i) button.
+      if (matchMedia('(max-width: 900px)').matches) {
+        map.getContainer().querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
+      }
       this.styleBasemap(map);
       this.addRouteLayers(map);
       map.addLayer(this.layer);
@@ -91,7 +103,7 @@ export class TransitMap implements OnDestroy {
       this.sync(this.vehicles(), this.selectedId());
       this.drawRoute(this.trip());
       // Intro: swoop from a flat city overview into a tilted 3D view.
-      map.flyTo({ ...HOME, duration: 4500, curve: 1.2, essential: true });
+      map.flyTo({ ...HOME, ...this.homeZoom(), duration: 4500, curve: 1.2, essential: true });
     });
 
     map.on('click', (e) => {
@@ -317,13 +329,13 @@ export class TransitMap implements OnDestroy {
         el.addEventListener('click', (e) => { e.stopPropagation(); this.zone.run(() => this.vehicleSelected.emit(v.id)); });
         const marker = new maplibregl.Marker({ element: wrap, anchor: 'bottom', offset: [0, -18] })
           .setLngLat([v.lon, v.lat]).addTo(this.map);
-        label = { marker, el, key: '' };
+        label = { marker, el, key: '', kind: v.kind };
         this.labels.set(v.id, label);
       }
       if (label.key !== key) {
         label.el.className = `vlabel vlabel-${v.kind} vlabel-${v.source}${v.id === selectedId ? ' vlabel-selected' : ''}`;
         label.el.textContent = v.line;
-        label.el.setAttribute('aria-label', `${v.kind === 'bus' ? 'Bus' : 'Ferry'} ${v.line}${v.headsign ? ' to ' + v.headsign : ''}`);
+        label.el.setAttribute('aria-label', `${KIND_NAME[v.kind]} ${v.line}${v.headsign ? ' to ' + v.headsign : ''}`);
         label.marker.getElement().style.zIndex = v.id === selectedId ? '2' : '';
         label.key = key;
       }
@@ -341,12 +353,15 @@ export class TransitMap implements OnDestroy {
     const showLabels = zoom >= 12.6;
     const selected = this.selectedId();
     // Float each badge just above its model's roof.
-    const busLift = Math.round(8 + this.layer.roofHeightPx('bus', CENTER[1]));
-    const ferryLift = Math.round(8 + this.layer.roofHeightPx('ferry', CENTER[1]));
+    const lift = {
+      bus: Math.round(8 + this.layer.roofHeightPx('bus', CENTER[1])),
+      tram: Math.round(8 + this.layer.roofHeightPx('tram', CENTER[1])),
+      ferry: Math.round(8 + this.layer.roofHeightPx('ferry', CENTER[1])),
+    };
     for (const [id, l] of this.labels) {
       const pos = this.layer.positionOf(id);
       if (pos) l.marker.setLngLat(pos);
-      l.marker.setOffset([0, -(l.el.classList.contains('vlabel-ferry') ? ferryLift : busLift)]);
+      l.marker.setOffset([0, -lift[l.kind]]);
       l.marker.getElement().style.display = showLabels || id === selected ? '' : 'none';
     }
     if (this.follow() && selected && !map.isMoving()) {
@@ -376,13 +391,19 @@ export class TransitMap implements OnDestroy {
   }
 
   /** Fly to a vehicle in close-up. */
+  /** Narrow screens see less of the city at the same zoom: start slightly further out. */
+  private homeZoom(): { zoom: number } {
+    const w = this.mapEl().nativeElement.clientWidth;
+    return { zoom: w < 600 ? 14 : HOME.zoom };
+  }
+
   flyToVehicle(id: string): void {
     const pos = this.layer.positionOf(id);
     if (pos && this.map) this.map.flyTo({ center: pos, zoom: 17, pitch: 65, duration: 1800, essential: true });
   }
 
   resetView(): void {
-    this.map?.flyTo({ ...HOME, duration: 2000 });
+    this.map?.flyTo({ ...HOME, ...this.homeZoom(), duration: 2000 });
   }
 
   /** Toggle between a tilted 3D view and a flat top-down view; returns true if now 3D. */

@@ -1,6 +1,6 @@
 /** Shared between the Angular app and the Node feed server (type-only). */
 
-export type VehicleKind = 'bus' | 'ferry';
+export type VehicleKind = 'bus' | 'tram' | 'ferry';
 
 /** `live` = GPS position from the GTFS-realtime feed; `scheduled` = estimated from the timetable. */
 export type PositionSource = 'live' | 'scheduled';

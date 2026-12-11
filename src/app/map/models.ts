@@ -1,6 +1,6 @@
 /**
  * Procedural low-poly 3D models (three.js). Units are metres; the model faces north (-Z),
- * Y is up. Real-world sizes: a city bus is ~12 m long, a GVB IJ ferry ~35 m.
+ * Y is up. Real-world sizes: a city bus is ~12 m long, a low-floor city tram ~30 m, a GVB IJ ferry ~35 m.
  */
 import * as THREE from 'three';
 
@@ -142,14 +142,65 @@ function buildFerry(): THREE.Group {
   return g;
 }
 
+/** Five-section articulated low-floor tram (~30 m), with pantograph and bogies. */
+function buildTram(): THREE.Group {
+  const g = new THREE.Group();
+  const W = 2.4, floor = 0.35, H = 2.95;
+  const sections = 5, gap = 0.3, secL = 5.75;
+  const L = sections * secL + (sections - 1) * gap;
+  const body = mat('#f7f7f5', { roughness: 0.4 });
+  const skirt = mat('#2f3742', { roughness: 0.7 });
+  const stripe = mat('#0a4aa6');
+  const glass = mat(GLASS, { metalness: 0.4, roughness: 0.2 });
+  const bellows = mat('#1f2429', { roughness: 0.9 });
+  const roofGrey = mat('#c9cfd6');
+  for (let i = 0; i < sections; i++) {
+    const z = -L / 2 + secL / 2 + i * (secL + gap);
+    g.add(box(W, 0.55, secL, skirt, 0, floor + 0.275, z));
+    g.add(box(W, H - 0.55, secL, body, 0, floor + 0.55 + (H - 0.55) / 2, z));
+    g.add(box(W + 0.04, 1.2, secL - 0.6, glass, 0, floor + 1.65, z));
+    g.add(box(W + 0.05, 0.16, secL, stripe, 0, floor + 0.78, z));
+    g.add(box(W - 0.3, 0.3, secL - 1, roofGrey, 0, floor + H + 0.15, z));
+    if (i < sections - 1) g.add(box(W - 0.25, H - 0.4, gap + 0.02, bellows, 0, floor + H / 2 + 0.1, z + secL / 2 + gap / 2));
+    if (i % 2 === 0) {
+      // bogie
+      g.add(box(W - 0.4, 0.45, 2.2, mat('#1b1b1b', { roughness: 0.9 }), 0, 0.3, z));
+    }
+  }
+  // Rounded-ish noses: tapered windscreen blocks at both ends (bidirectional look, cab at -Z)
+  for (const dir of [-1, 1]) {
+    const zEnd = dir * (L / 2 + 0.35);
+    g.add(box(W - 0.2, H - 0.3, 0.7, body, 0, floor + (H - 0.3) / 2 + 0.15, zEnd));
+    g.add(box(W - 0.4, 1.5, 0.08, glass, 0, floor + 1.75, zEnd + dir * 0.36));
+  }
+  // Destination display + lights at the front (-Z), tail lights at the back
+  const front = -L / 2 - 0.72;
+  g.add(box(W - 0.8, 0.26, 0.06, mat('#ffb000', { emissive: '#ffb000' }), 0, floor + 2.7, front));
+  const head = mat('#fffbe6', { emissive: '#fff4c2' });
+  const tail = mat('#e0211b', { emissive: '#e0211b' });
+  g.add(box(0.35, 0.15, 0.06, head, -0.8, floor + 0.7, front));
+  g.add(box(0.35, 0.15, 0.06, head, 0.8, floor + 0.7, front));
+  g.add(box(0.3, 0.2, 0.06, tail, -0.8, floor + 0.7, -front));
+  g.add(box(0.3, 0.2, 0.06, tail, 0.8, floor + 0.7, -front));
+  // Pantograph on the middle section: a thin diamond frame with a contact bar
+  const panto = mat('#3a3f45', { metalness: 0.6, roughness: 0.4 });
+  const top = floor + H + 0.3;
+  const arm1 = box(0.08, 0.08, 1.9, panto, 0, top + 0.55, -0.45);
+  arm1.rotation.x = 0.6;
+  const arm2 = box(0.08, 0.08, 1.9, panto, 0, top + 0.55, 0.45);
+  arm2.rotation.x = -0.6;
+  g.add(arm1, arm2, box(1.6, 0.08, 0.12, panto, 0, top + 1.1, 0));
+  return g;
+}
+
 const prototypes = new Map<string, THREE.Group>();
 
-/** A new instance of the bus or ferry model (geometries and materials are shared). */
-export function createVehicleModel(kind: 'bus' | 'ferry', operator: string): THREE.Group {
-  const key = kind === 'ferry' ? 'ferry' : `bus:${BUS_LIVERIES[operator] ? operator : 'default'}`;
+/** A new instance of a bus, tram or ferry model (geometries and materials are shared). */
+export function createVehicleModel(kind: 'bus' | 'tram' | 'ferry', operator: string): THREE.Group {
+  const key = kind === 'bus' ? `bus:${BUS_LIVERIES[operator] ? operator : 'default'}` : kind;
   let proto = prototypes.get(key);
   if (!proto) {
-    proto = kind === 'ferry' ? buildFerry() : buildBus(BUS_LIVERIES[operator] ?? DEFAULT_LIVERY);
+    proto = kind === 'ferry' ? buildFerry() : kind === 'tram' ? buildTram() : buildBus(BUS_LIVERIES[operator] ?? DEFAULT_LIVERY);
     prototypes.set(key, proto);
   }
   return proto.clone();

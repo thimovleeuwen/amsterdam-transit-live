@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal, viewChild } from '@angular/core';
+import { Component, DestroyRef, computed, inject, signal, viewChild } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { interval, map } from 'rxjs';
@@ -37,6 +37,22 @@ export class App {
   private readonly tripService = inject(TripService);
   private readonly mapCmp = viewChild.required(TransitMap);
 
+  // ---- responsive layout: on phones the dashboard is a bottom sheet over a full-screen map
+  readonly isMobile = signal(matchMedia(MOBILE_QUERY).matches);
+  readonly sheet = signal<SheetState>('peek');
+  /** Live sheet height while dragging (px), else null. */
+  readonly sheetDragPx = signal<number | null>(null);
+  private readonly viewportH = signal(window.innerHeight);
+  private drag: { startY: number; startH: number; moved: boolean } | null = null;
+
+  /** Space covered by panels, so the map keeps the selected vehicle in the visible part. */
+  readonly mapInsets = computed(() => {
+    const h = this.viewportH();
+    if (!this.isMobile()) return { bottom: 0, right: this.selectedId() ? 384 : 0 };
+    if (this.selectedId()) return { bottom: Math.round(h * TRIP_SHEET_FRACTION), right: 0 };
+    return { bottom: this.sheetHeightPx(this.sheet()), right: 0 };
+  });
+
   readonly loading = this.service.loading;
   readonly error = this.service.error;
   readonly response = this.service.response;
@@ -45,6 +61,7 @@ export class App {
 
   // ---- filters
   readonly showBuses = signal(true);
+  readonly showTrams = signal(true);
   readonly showFerries = signal(true);
   readonly operatorFilter = signal<string | null>(null);
   readonly query = signal('');
@@ -71,7 +88,7 @@ export class App {
     const q = this.query().trim().toLowerCase();
     const op = this.operatorFilter();
     return this.all().filter((v) =>
-      (v.kind === 'bus' ? this.showBuses() : this.showFerries()) &&
+      (v.kind === 'bus' ? this.showBuses() : v.kind === 'tram' ? this.showTrams() : this.showFerries()) &&
       (!op || v.operator === op) &&
       (!q || `${v.line} ${v.headsign ?? ''} ${v.routeName}`.toLowerCase().includes(q)));
   });
@@ -89,6 +106,7 @@ export class App {
     const ferries = all.filter((v) => v.kind === 'ferry');
     return {
       buses: buses.length,
+      trams: all.filter((v) => v.kind === 'tram').length,
       ferries: ferries.length,
       ferriesLive: ferries.filter((v) => v.source === 'live').length,
       lines: new Set(all.map(lineKey)).size,
@@ -119,7 +137,7 @@ export class App {
       if (v.headsign && !g.destinations.includes(v.headsign)) g.destinations.push(v.headsign);
     }
     return [...groups.values()].sort((a, b) =>
-      a.kind !== b.kind ? (a.kind === 'ferry' ? -1 : 1) : naturalLine(a.line, b.line) || a.operator.localeCompare(b.operator));
+      a.kind !== b.kind ? KIND_ORDER[a.kind] - KIND_ORDER[b.kind] : naturalLine(a.line, b.line) || a.operator.localeCompare(b.operator));
   });
 
   /** The selected vehicle (kept while it is briefly missing from a refresh). */
@@ -151,6 +169,8 @@ export class App {
   toggleLine(key: string): void {
     this.select(null);
     this.focusLine.update((cur) => (cur === key ? null : key));
+    // On phones, lower the sheet so the line is visible on the map.
+    if (this.isMobile() && this.focusLine()) this.sheet.set('peek');
   }
 
   toggleOperator(code: string): void {
@@ -161,6 +181,58 @@ export class App {
   onQuery(value: string): void {
     this.focusLine.set(null);
     this.query.set(value);
+  }
+
+  constructor() {
+    const mq = matchMedia(MOBILE_QUERY);
+    mq.addEventListener('change', () => this.isMobile.set(mq.matches));
+    const onResize = () => this.viewportH.set(window.innerHeight);
+    window.addEventListener('resize', onResize);
+    inject(DestroyRef).onDestroy(() => window.removeEventListener('resize', onResize));
+  }
+
+  sheetHeightPx(state: SheetState): number {
+    const h = this.viewportH();
+    return state === 'peek' ? SHEET_PEEK_PX : state === 'half' ? Math.round(h * 0.55) : h - 72;
+  }
+
+  /** Tap the sheet's grip to step it up / back down. */
+  toggleSheet(): void {
+    this.sheet.update((s) => (s === 'peek' ? 'half' : s === 'half' ? 'full' : 'peek'));
+  }
+
+  onSheetPointerDown(e: PointerEvent): void {
+    if (!this.isMobile()) return;
+    this.drag = { startY: e.clientY, startH: this.sheetHeightPx(this.sheet()), moved: false };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+
+  onSheetPointerMove(e: PointerEvent): void {
+    if (!this.drag) return;
+    const dy = this.drag.startY - e.clientY;
+    if (Math.abs(dy) > 6) this.drag.moved = true;
+    if (this.drag.moved) {
+      this.sheetDragPx.set(Math.max(SHEET_PEEK_PX - 40, Math.min(this.viewportH() - 72, this.drag.startH + dy)));
+    }
+  }
+
+  onSheetPointerUp(): void {
+    const d = this.drag;
+    this.drag = null;
+    if (!d) return;
+    const h = this.sheetDragPx();
+    this.sheetDragPx.set(null);
+    if (!d.moved || h == null) { this.toggleSheet(); return; }
+    // Snap to the nearest state, biased in the drag direction.
+    const states: SheetState[] = ['peek', 'half', 'full'];
+    const dir = Math.sign(h - d.startH) * 60;
+    const target = h + dir;
+    let best = states[0], bestD = Infinity;
+    for (const st of states) {
+      const dist = Math.abs(this.sheetHeightPx(st) - target);
+      if (dist < bestD) { bestD = dist; best = st; }
+    }
+    this.sheet.set(best);
   }
 
   select(id: string | null): void {
@@ -199,6 +271,7 @@ export class App {
 
   resetFilters(): void {
     this.showBuses.set(true);
+    this.showTrams.set(true);
     this.showFerries.set(true);
     this.operatorFilter.set(null);
     this.query.set('');
@@ -207,6 +280,15 @@ export class App {
     this.mapCmp().resetView();
   }
 }
+
+const MOBILE_QUERY = '(max-width: 900px)';
+const SHEET_PEEK_PX = 212;
+/** Share of the screen height the trip panel takes on phones. */
+const TRIP_SHEET_FRACTION = 0.52;
+type SheetState = 'peek' | 'half' | 'full';
+
+/** Sort order of the line list: ferries, trams, buses. */
+const KIND_ORDER: Record<VehicleKind, number> = { ferry: 0, tram: 1, bus: 2 };
 
 export function lineKey(v: Pick<Vehicle, 'kind' | 'operator' | 'line'>): string {
   return `${v.kind}:${v.operator}:${v.line}`;

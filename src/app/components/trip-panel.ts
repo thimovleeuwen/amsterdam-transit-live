@@ -33,6 +33,8 @@ export class TripPanel {
   private readonly here = viewChild<ElementRef<HTMLElement>>('here');
   private scrolledFor: string | null = null;
 
+  readonly icon = computed(() => ({ bus: '🚌', tram: '🚋', ferry: '⛴' })[this.vehicle().kind]);
+  readonly kindName = computed(() => ({ bus: 'Bus', tram: 'Tram', ferry: 'Ferry' })[this.vehicle().kind]);
   readonly hhmm = hhmm;
   readonly stopName = stopName;
   readonly Math = Math;

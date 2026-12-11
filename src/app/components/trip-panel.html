@@ -2,11 +2,11 @@
 @let t = trip();
 <section class="card" [class.ferry]="v.kind === 'ferry'" aria-live="polite" aria-label="Selected vehicle">
   <header class="head">
-    <div class="pill" [class.pill-ferry]="v.kind === 'ferry'">
-      <span class="pill-icon" aria-hidden="true">{{ v.kind === 'bus' ? '🚌' : '⛴' }}</span>{{ v.line }}
+    <div class="pill" [class.pill-ferry]="v.kind === 'ferry'" [class.pill-tram]="v.kind === 'tram'">
+      <span class="pill-icon" aria-hidden="true">{{ icon() }}</span>{{ v.line }}
     </div>
     <div class="title">
-      <span class="kind">{{ v.kind === 'bus' ? 'Bus' : 'Ferry' }} {{ v.line }} · {{ operatorName() }}</span>
+      <span class="kind">{{ kindName() }} {{ v.line }} · {{ operatorName() }}</span>
       <strong class="dest">{{ v.headsign ?? v.routeName }}</strong>
     </div>
     <button type="button" class="close" aria-label="Close" (click)="close.emit()">×</button>
@@ -63,7 +63,7 @@
         <span>{{ stopName(t.stops[t.stops.length - 1].name) }}</span>
       </div>
       <div class="bar"><div class="bar-fill" [style.width.%]="tripProgress() * 100"></div>
-        <div class="bar-vehicle" [style.left.%]="tripProgress() * 100">{{ v.kind === 'bus' ? '🚌' : '⛴' }}</div>
+        <div class="bar-vehicle" [style.left.%]="tripProgress() * 100">{{ icon() }}</div>
       </div>
       <div class="progress-meta">Stop {{ Math.max(1, t.currentIndex + 1) }} of {{ t.stops.length }}</div>
     </div>
@@ -84,8 +84,8 @@
         </li>
         @if (!t.atStop && i === t.currentIndex) {
           <li class="here" #here [style.--p]="t.progress">
-            <span class="here-icon" aria-hidden="true">{{ v.kind === 'bus' ? '🚌' : '⛴' }}</span>
-            <span>{{ v.kind === 'bus' ? 'Bus' : 'Ferry' }} is here</span>
+            <span class="here-icon" aria-hidden="true">{{ icon() }}</span>
+            <span>{{ kindName() }} is here</span>
           </li>
         }
         @if (t.atStop && i === t.currentIndex) { <li class="here-anchor" #here aria-hidden="true"></li> }
