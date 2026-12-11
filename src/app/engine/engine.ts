@@ -3,7 +3,7 @@
  *
  * - Polls the open OVapi GTFS-realtime feeds (vehicle positions + stop predictions) through a
  *   small CORS relay (a Cloudflare Worker in production, the dev-server proxy locally).
- * - Keeps buses and ferries in the Amsterdam area.
+ * - Keeps buses, trams and ferries in the Amsterdam area.
  * - Predicts each bus's path along its street shape, timed by the stop predictions.
  * - Estimates ferry positions from the timetable (GVB ferries publish no GPS).
  * - Builds the trip details (stops, countdown, progress) for the selected vehicle.
