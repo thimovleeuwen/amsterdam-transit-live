@@ -33,6 +33,9 @@
   width: 30px; height: 30px; border-radius: 50%; font-size: 20px; line-height: 1; cursor: pointer;
 }
 .close:hover { background: rgb(255 255 255 / 22%); }
+.grip, .size { display: none; }
+
+.body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 .next { padding: 14px; background: var(--gvb-sky); border-bottom: 1px solid var(--border); }
 .next-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--gvb-blue); }
@@ -129,3 +132,29 @@ h3 { margin: 10px 14px 4px; font-size: 11px; text-transform: uppercase; letter-s
 .btn-on { background: var(--gvb-blue); border-color: var(--gvb-blue); color: #fff; }
 .btn-on:hover { background: var(--gvb-blue); }
 .vehno { margin-left: auto; font-size: 11px; color: var(--text-secondary); }
+
+/* Phones: the card is a bottom sheet of limited height. One scroll area for everything between
+   the header and the buttons, so the route list can never be squeezed off-screen. */
+@media (max-width: 900px) {
+  .body { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+  .timeline { flex: none; min-height: 0; overflow: visible; padding-bottom: 14px; }
+  .head { position: relative; padding: 14px 12px 10px; cursor: pointer; }
+  .grip {
+    display: block; position: absolute; top: 5px; left: 50%; transform: translateX(-50%);
+    width: 40px; height: 4px; border-radius: 2px; background: rgb(255 255 255 / 45%);
+  }
+  .size {
+    display: grid; place-items: center; flex: none;
+    border: 0; background: rgb(255 255 255 / 12%); color: #fff;
+    width: 30px; height: 30px; border-radius: 50%; font-size: 18px; line-height: 1; cursor: pointer;
+  }
+  .next { padding: 10px 12px; }
+  .next-name { font-size: 16px; margin: 1px 0 6px; }
+  .count { font-size: 32px; }
+  .dep-time { font-size: 19px; }
+  .badges { margin-top: 8px; }
+  .progress { padding: 8px 12px 0; }
+  .bar { margin: 10px 0 6px; }
+  h3 { margin: 8px 12px 2px; }
+  .actions { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+}

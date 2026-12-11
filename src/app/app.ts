@@ -40,6 +40,8 @@ export class App {
   // ---- responsive layout: on phones the dashboard is a bottom sheet over a full-screen map
   readonly isMobile = signal(matchMedia(MOBILE_QUERY).matches);
   readonly sheet = signal<SheetState>('peek');
+  /** Phones: trip panel enlarged to show the whole route. */
+  readonly tripExpanded = signal(false);
   /** Live sheet height while dragging (px), else null. */
   readonly sheetDragPx = signal<number | null>(null);
   private readonly viewportH = signal(window.innerHeight);
@@ -49,7 +51,7 @@ export class App {
   readonly mapInsets = computed(() => {
     const h = this.viewportH();
     if (!this.isMobile()) return { bottom: 0, right: this.selectedId() ? 384 : 0 };
-    if (this.selectedId()) return { bottom: Math.round(h * TRIP_SHEET_FRACTION), right: 0 };
+    if (this.selectedId()) return { bottom: this.tripExpanded() ? h - 72 : Math.round(h * TRIP_SHEET_FRACTION), right: 0 };
     return { bottom: this.sheetHeightPx(this.sheet()), right: 0 };
   });
 
@@ -236,7 +238,7 @@ export class App {
   }
 
   select(id: string | null): void {
-    if (id !== this.selectedId()) this.follow.set(false);
+    if (id !== this.selectedId()) { this.follow.set(false); this.tripExpanded.set(false); }
     this.selectedId.set(id);
     this.tripService.vehicleId.set(id);
   }
@@ -284,7 +286,7 @@ export class App {
 const MOBILE_QUERY = '(max-width: 900px)';
 const SHEET_PEEK_PX = 212;
 /** Share of the screen height the trip panel takes on phones. */
-const TRIP_SHEET_FRACTION = 0.52;
+const TRIP_SHEET_FRACTION = 0.58;
 type SheetState = 'peek' | 'half' | 'full';
 
 /** Sort order of the line list: ferries, trams, buses. */

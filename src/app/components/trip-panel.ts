@@ -28,8 +28,12 @@ export class TripPanel {
   readonly close = output<void>();
   readonly flyTo = output<void>();
   readonly toggleFollow = output<void>();
+  /** Header tapped (phones: expand / shrink the sheet). */
+  readonly toggleSize = output<void>();
+  readonly expanded = input(false);
 
   private readonly timeline = viewChild<ElementRef<HTMLElement>>('timeline');
+  private readonly body = viewChild<ElementRef<HTMLElement>>('body');
   private readonly here = viewChild<ElementRef<HTMLElement>>('here');
   private scrolledFor: string | null = null;
 
@@ -44,10 +48,15 @@ export class TripPanel {
     effect(() => {
       const trip = this.trip();
       const here = this.here()?.nativeElement;
-      const box = this.timeline()?.nativeElement;
-      if (!trip || !here || !box || this.scrolledFor === trip.vehicleId) return;
+      const list = this.timeline()?.nativeElement;
+      const body = this.body()?.nativeElement;
+      if (!trip || !here || !list || !body || this.scrolledFor === trip.vehicleId) return;
       this.scrolledFor = trip.vehicleId;
-      box.scrollTop = here.offsetTop - box.clientHeight / 2;
+      // Desktop: centre the stop list on the vehicle. Phones scroll the whole card body and
+      // keep the countdown in view first.
+      if (list.scrollHeight <= list.clientHeight + 1) return;
+      const box = list;
+      box.scrollTop += here.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 2;
     });
   }
 

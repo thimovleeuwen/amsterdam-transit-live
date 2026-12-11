@@ -268,16 +268,15 @@ h2 { margin: 0 0 6px; font-size: 12px; font-weight: 800; text-transform: upperca
 
   .trip {
     position: absolute; z-index: 6; left: 0; right: 0; top: auto; bottom: 0; width: auto;
-    height: calc(52dvh + env(safe-area-inset-bottom));
+    height: calc(58dvh + env(safe-area-inset-bottom));
+    transition: height 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
     animation: sheet-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
+  .trip.expanded { height: calc(100dvh - 72px); }
   .trip ::ng-deep .card {
     height: 100%; border-radius: 18px 18px 0 0;
-    padding-bottom: env(safe-area-inset-bottom);
     box-shadow: 0 -6px 24px rgb(6 33 79 / 22%);
   }
-  /* The stop list scrolls; header and Fly to / Follow buttons always stay visible. */
-  .trip ::ng-deep .timeline { min-height: 0; flex: 1 1 0; }
 }
 
 @keyframes sheet-in { from { transform: translateY(100%); } to { transform: none; } }

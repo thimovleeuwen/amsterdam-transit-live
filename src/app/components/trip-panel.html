@@ -1,7 +1,8 @@
 @let v = vehicle();
 @let t = trip();
 <section class="card" [class.ferry]="v.kind === 'ferry'" aria-live="polite" aria-label="Selected vehicle">
-  <header class="head">
+  <header class="head" (click)="toggleSize.emit()">
+    <span class="grip" aria-hidden="true"></span>
     <div class="pill" [class.pill-ferry]="v.kind === 'ferry'" [class.pill-tram]="v.kind === 'tram'">
       <span class="pill-icon" aria-hidden="true">{{ icon() }}</span>{{ v.line }}
     </div>
@@ -9,9 +10,12 @@
       <span class="kind">{{ kindName() }} {{ v.line }} · {{ operatorName() }}</span>
       <strong class="dest">{{ v.headsign ?? v.routeName }}</strong>
     </div>
-    <button type="button" class="close" aria-label="Close" (click)="close.emit()">×</button>
+    <button type="button" class="size" [attr.aria-label]="expanded() ? 'Show less' : 'Show full route'"
+            [attr.aria-expanded]="expanded()" (click)="$event.stopPropagation(); toggleSize.emit()">{{ expanded() ? '▾' : '▴' }}</button>
+    <button type="button" class="close" aria-label="Close" (click)="$event.stopPropagation(); close.emit()">×</button>
   </header>
 
+  <div class="body" #body>
   @if (t && t.stops.length) {
     <!-- Next stop + countdown -->
     <div class="next">
@@ -97,6 +101,7 @@
   } @else {
     <div class="empty">No stop times are published for this trip.</div>
   }
+  </div>
 
   <footer class="actions">
     <button type="button" class="btn" (click)="flyTo.emit()">Fly to {{ v.kind }}</button>
