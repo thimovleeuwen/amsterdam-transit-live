@@ -2,9 +2,12 @@ import { Injectable, inject, signal } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { catchError, from, map, of, startWith, switchMap, timer } from 'rxjs';
 import { TripDetails } from '../models/vehicle';
-import { REFRESH_MS, VehicleService } from './vehicle.service';
+import { VehicleService } from './vehicle.service';
 
 type TripState = { status: 'idle' } | { status: 'loading' } | { status: 'ok'; trip: TripDetails } | { status: 'error' };
+
+/** Local work only (feeds are cached by the engine), so keep the next stop in step with the moving model. */
+const TRIP_REFRESH_MS = 2_000;
 
 /** Computes (and keeps refreshing) the stop times of the selected vehicle's trip. */
 @Injectable({ providedIn: 'root' })
@@ -17,7 +20,7 @@ export class TripService {
       switchMap((id) => {
         if (!id) return of<TripState>({ status: 'idle' });
         let last: TripDetails | null = null;
-        return timer(0, REFRESH_MS).pipe(
+        return timer(0, TRIP_REFRESH_MS).pipe(
           switchMap(() =>
             from(this.vehicles.tripDetails(id)).pipe(
               map((trip): TripState => {

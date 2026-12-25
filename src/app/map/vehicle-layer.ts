@@ -233,7 +233,12 @@ export class VehicleLayer implements CustomLayerInterface {
         if (keep > 0) moving = true;
         t.x = p.x + t.corr.dx * keep;
         t.z = p.z + t.corr.dz * keep;
-        if (p.heading != null) t.targetHeading = t.heading + shortestAngle(t.heading, p.heading);
+        if (p.heading != null) {
+          let turn = shortestAngle(t.heading, p.heading);
+          // The IJ ferries are double-ended: they sail back without turning around.
+          if (t.vehicle.kind === 'ferry' && Math.abs(turn) > 90) turn -= Math.sign(turn) * 180;
+          t.targetHeading = t.heading + turn;
+        }
         // Turn smoothly at corners instead of snapping to each new street segment.
         t.heading += (t.targetHeading - t.heading) * Math.min(1, dt * 5);
         moving = true;

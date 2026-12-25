@@ -34,7 +34,10 @@ difference when a new fix arrives, so they drive smoothly instead of jumping. Ve
 match fall back to easing between fixes.
 
 **Ferries:** GVB ferries (F1–F7, F20–F22) currently publish no GPS in the open feed, so their positions
-are *estimated from the timetable* (dashed markers). If live ferry positions show up in the feed, they
+are *estimated from the timetable* (dashed markers). The timetable rounds short crossings up a lot, so the
+sailing time is estimated from the distance instead (accelerate, cruise at ~14 km/h, slow down to dock; never
+longer than the timetable). Ferries leave on the timetabled minute, arrive early and wait at the dock for
+their next departure. The constants are in `src/app/engine/ferries.ts`. If live ferry positions show up in the feed, they
 replace the estimate for that line automatically.
 
 If a bus trip has no live predictions, its route and times come from the timetable (marked "Timetable times").

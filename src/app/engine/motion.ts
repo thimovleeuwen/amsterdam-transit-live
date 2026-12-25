@@ -48,6 +48,27 @@ export class Polyline {
     return best;
   }
 
+  /**
+   * Nearest point on the line, preferring the stretch between `lo` and `hi`. Where the line passes
+   * the same spot twice (loops, out-and-back) that picks the right pass; a point clearly somewhere
+   * else on the line is still found there.
+   */
+  projectNear(lon: number, lat: number, lo: number, hi: number): { dist: number; offset: number } {
+    const px = lon * M_PER_DEG_LON, py = lat * M_PER_DEG_LAT;
+    let best = { dist: 0, offset: Infinity };
+    let bestCost = Infinity;
+    for (let i = 0; i < this.x.length - 1; i++) {
+      const ax = this.x[i], ay = this.y[i], dx = this.x[i + 1] - ax, dy = this.y[i + 1] - ay;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+      const offset = Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+      const dist = this.cum[i] + t * Math.sqrt(len2);
+      const cost = offset + Math.min(60, 0.05 * Math.max(0, lo - dist, dist - hi));
+      if (cost < bestCost) { bestCost = cost; best = { dist, offset }; }
+    }
+    return best;
+  }
+
   pointAt(dist: number): [number, number] {
     const d = Math.max(0, Math.min(this.length, dist));
     let i = 0;
@@ -89,11 +110,10 @@ export function stopDistances(line: Polyline, stops: { lat: number; lon: number 
 const round = (v: number, f: number) => Math.round(v * f) / f;
 
 /**
- * Timed path for a vehicle: starts at its position at `startTime`, then follows the street shape
- * through the upcoming stops, arriving/departing at their (expected) times.
+ * Keyframes [distance along the line, epoch seconds] for a vehicle: starts at its position at
+ * `startTime`, then arrives at / departs from the upcoming stops at their (expected) times.
  */
-export function buildPath(opts: {
-  line: Polyline;
+export function buildKeys(opts: {
   stopDist: number[];
   stops: TripStop[];
   startDist: number;
@@ -103,8 +123,8 @@ export function buildPath(opts: {
   /** If the vehicle is standing at a stop, when it leaves. */
   dwellUntil?: number | null;
   horizonSec?: number;
-}): PathPoint[] {
-  const { line, stopDist, stops, startDist, startTime } = opts;
+}): [number, number][] {
+  const { stopDist, stops, startDist, startTime } = opts;
   const horizonEnd = startTime + (opts.horizonSec ?? 15 * 60);
   const keys: [number, number][] = [[startDist, startTime]];
   if (opts.dwellUntil && opts.dwellUntil > startTime) keys.push([startDist, opts.dwellUntil]);
@@ -122,7 +142,22 @@ export function buildPath(opts: {
     if (dep > arr) keys.push([d, dep]);
     if (arr > horizonEnd) break;
   }
+  return keys;
+}
 
+/** Distance along the line at a time, and whether the vehicle is standing still at that moment. */
+export function keysAt(keys: [number, number][], time: number): { dist: number; standing: boolean } {
+  if (time <= keys[0][1]) return { dist: keys[0][0], standing: keys.length > 1 && keys[1][0] === keys[0][0] };
+  for (let k = 1; k < keys.length; k++) {
+    const [d0, t0] = keys[k - 1];
+    const [d1, t1] = keys[k];
+    if (time < t1) return { dist: d0 + ((d1 - d0) * (time - t0)) / (t1 - t0), standing: d1 === d0 };
+  }
+  return { dist: keys[keys.length - 1][0], standing: true };
+}
+
+/** Timed path along the street shape through the keyframes. */
+export function keysToPath(line: Polyline, keys: [number, number][]): PathPoint[] {
   const path: PathPoint[] = [];
   const push = (lon: number, lat: number, t: number) => path.push([round(lon, 1e6), round(lat, 1e6), round(t, 10)]);
   const [lon0, lat0] = line.pointAt(keys[0][0]);

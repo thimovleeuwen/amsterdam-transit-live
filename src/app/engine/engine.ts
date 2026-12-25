@@ -12,11 +12,12 @@
  */
 import { transit_realtime } from 'gtfs-realtime-bindings';
 import type { PathPoint, TripDetails, TripStop, Vehicle, VehiclesResponse } from '../models/vehicle';
+import { type FerryRun, buildFerryRuns, ferryPath, ferryStateAt, ferryStops } from './ferries';
 import { AMSTERDAM_BBOX, bearingDegrees, distanceMeters, inBbox } from './geo';
-import { Polyline, buildPath, stopDistances } from './motion';
+import { Polyline, buildKeys, keysAt, keysToPath, stopDistances } from './motion';
 import { Network, isBusType, isFerryType, isTramType } from './network';
 import type { StopTimeRow } from './network-format';
-import { amsterdamDate, amsterdamSecondsOfDay, dayIndex, serviceTimeToEpoch } from './time';
+import { amsterdamDate, amsterdamSecondsOfDay, serviceTimeToEpoch } from './time';
 
 /** Trip updates (3 MB) feed the path predictions; fetched at most this often. */
 const TRIP_UPDATES_MAX_AGE_MS = 30_000;
@@ -33,6 +34,8 @@ interface TripCore {
   delaySec: number | null;
   line: Polyline;
   stopDist: number[];
+  /** Expected movement along `line`, null when unknown. */
+  keys: [number, number][] | null;
 }
 interface LiveMeta { tripId: string; startDate: string; stopSeq: number | null; status: string | null }
 
@@ -52,7 +55,8 @@ export class TransitEngine {
   /** Timetabled stops of bus trips, for trips without live predictions. */
   private readonly planned = new Map<string, StopTimeRow[] | null>();
   private readonly routeLineCache = new Map<string, { line: Polyline; stopDist: number[] }>();
-  private readonly ferryPathCache = new Map<string, PathPoint[] | null>();
+  /** Simulated ferries by vehicle id, rebuilt with the network. */
+  private ferryRuns = new Map<string, FerryRun>();
   private lastNetworkCheck = 0;
   /** Back off after feed errors (e.g. rate limiting) instead of retrying every refresh. */
   private feedFailures = 0;
@@ -82,7 +86,7 @@ export class TransitEngine {
         this.network = fresh;
         this.planned.clear();
         this.routeLineCache.clear();
-        this.ferryPathCache.clear();
+        this.ferryRuns = new Map(buildFerryRuns(fresh).map((run) => [run.id, run]));
       }
       this.networkError = null;
     } catch (err) {
@@ -217,7 +221,8 @@ export class TransitEngine {
     const now = Date.now() / 1000;
     for (const v of vehicles) {
       const core = this.liveTripCore(net, v, now);
-      v.path = core ? this.livePath(core, v) : null;
+      v.path = core?.keys ? keysToPath(core.line, core.keys) : null;
+      if (core) v.nextStop = core.loc.nextIndex != null ? core.stops[core.loc.nextIndex].name : null;
     }
     this.pathsBuiltAt = this.tripUpdatesAt;
 
@@ -237,70 +242,32 @@ export class TransitEngine {
 
   // ---------------------------------------------------------------- scheduled ferries
 
-  private ferryPathCached(net: Network, tripId: string, date: string): PathPoint[] | null {
-    const key = `${tripId}:${date}`;
-    if (!this.ferryPathCache.has(key)) {
-      if (this.ferryPathCache.size > 2000) this.ferryPathCache.clear();
-      const core = this.ferryTripCore(net, tripId, date, Date.now() / 1000);
-      this.ferryPathCache.set(key, core ? ferryPath(core) : null);
-    }
-    return this.ferryPathCache.get(key)!;
-  }
-
-  private scheduledFerries(net: Network, liveRouteLines: Set<string>): Vehicle[] {
-    const nowMs = Date.now();
-    const today = amsterdamDate(0, nowMs);
-    const secOfDay = amsterdamSecondsOfDay(nowMs);
+  private scheduledFerries(liveRouteLines: Set<string>): Vehicle[] {
+    const now = Date.now() / 1000;
     const out: Vehicle[] = [];
-
-    for (const trip of net.ferryTrips) {
-      const route = net.route(trip.routeId);
-      if (!route || liveRouteLines.has(`${route.agency}:${route.shortName}`)) continue;
-      for (const date of trip.serviceDates) {
-        // GTFS times are relative to the service day and may exceed 24:00.
-        const t = secOfDay + (dayIndex(today) - dayIndex(date)) * 86_400;
-        const first = trip.stops[0];
-        const last = trip.stops[trip.stops.length - 1];
-        if (t < first[2] || t > last[1]) continue;
-
-        let lat = 0, lon = 0, bearing: number | null = null, nextStop: string | null = null, status = 'IN_TRANSIT_TO';
-        for (let i = 0; i < trip.stops.length - 1; i++) {
-          const [aId, aArr, aDep] = trip.stops[i];
-          const [bId, bArr] = trip.stops[i + 1];
-          const a = net.stop(aId);
-          const b = net.stop(bId);
-          if (!a || !b) continue;
-          if (t >= aArr && t <= aDep) {
-            ({ lat, lon } = a); status = 'STOPPED_AT'; nextStop = a.name;
-            bearing = bearingDegrees(a.lat, a.lon, b.lat, b.lon);
-            break;
-          }
-          if (t > aDep && t <= bArr) {
-            const f = bArr > aDep ? (t - aDep) / (bArr - aDep) : 1;
-            lat = a.lat + (b.lat - a.lat) * f;
-            lon = a.lon + (b.lon - a.lon) * f;
-            bearing = bearingDegrees(a.lat, a.lon, b.lat, b.lon);
-            nextStop = b.name;
-            break;
-          }
-        }
-        if (!lat) continue;
-        out.push({
-          id: `scheduled:${trip.tripId}:${date}`,
-          kind: 'ferry',
-          source: 'scheduled',
-          line: route.shortName,
-          routeName: route.longName,
-          operator: route.agency,
-          headsign: trip.headsign || null,
-          lat, lon, bearing,
-          timestamp: Math.floor(nowMs / 1000),
-          vehicleNumber: null,
-          status,
-          nextStop,
-          path: this.ferryPathCached(net, trip.tripId, date),
-        });
-      }
+    for (const run of this.ferryRuns.values()) {
+      const { route } = run;
+      if (liveRouteLines.has(`${route.agency}:${route.shortName}`)) continue;
+      const state = ferryStateAt(run, now);
+      if (!state) continue;
+      const { leg } = state;
+      const [lon, lat] = leg.line.pointAt(leg.d0 + (leg.d1 - leg.d0) * state.progress);
+      out.push({
+        id: run.id,
+        kind: 'ferry',
+        source: 'scheduled',
+        line: route.shortName,
+        routeName: route.longName,
+        operator: route.agency,
+        headsign: leg.headsign || null,
+        lat, lon,
+        bearing: bearingDegrees(leg.from.lat, leg.from.lon, leg.to.lat, leg.to.lon),
+        timestamp: Math.floor(now),
+        vehicleNumber: null,
+        status: state.docked || state.finished ? 'STOPPED_AT' : 'IN_TRANSIT_TO',
+        nextStop: state.docked ? leg.from.name : leg.to.name,
+        path: ferryPath(run, state),
+      });
     }
     return out;
   }
@@ -344,49 +311,40 @@ export class TransitEngine {
       };
     });
     const seqIndex = realtime && meta.stopSeq != null ? updates.findIndex((u) => u[0] === meta.stopSeq) : -1;
-    const loc = locate(stops, now, { seqIndex: seqIndex >= 0 ? seqIndex : null, stopped: meta.status === 'STOPPED_AT', useGps: true }, vehicle);
-    const next = loc.nextIndex != null ? updates[loc.nextIndex] : null;
-    return {
-      stops, realtime, loc, delaySec: next && realtime ? next[3] : null,
-      ...this.routeLine(net, meta.tripId, stops),
-    };
-  }
-
-  private ferryTripCore(net: Network, tripId: string, date: string, now: number): TripCore | null {
-    const trip = net.ferryTrips.find((t) => t.tripId === tripId);
-    if (!trip) return null;
-    const stops: TripStop[] = trip.stops.map(([id, arr, dep]) => {
-      const s = net.stop(id) ?? { name: `Stop ${id}`, lat: 0, lon: 0 };
-      const a = serviceTimeToEpoch(date, arr);
-      const d = serviceTimeToEpoch(date, dep);
-      return { stopId: id, name: s.name, lat: s.lat, lon: s.lon, arrival: a, departure: d, scheduledArrival: a, scheduledDeparture: d };
-    });
-    const loc: Loc = locate(stops, now, { seqIndex: null, stopped: false }, stops[0]);
-    // Timetable trips have no GPS, so progress is by time.
-    if (!loc.atStop && loc.nextIndex != null && loc.currentIndex >= 0) {
-      const dep = stops[loc.currentIndex].departure!;
-      const arr = stops[loc.nextIndex].arrival!;
-      loc.progress = arr > dep ? Math.min(1, Math.max(0, (now - dep) / (arr - dep))) : 0;
+    const { line, stopDist } = this.routeLine(net, meta.tripId, stops);
+    const fix = locateFix(line, stopDist, stops, vehicle, seqIndex, meta.status === 'STOPPED_AT');
+    let loc = fix.loc;
+    let keys: [number, number][] | null = null;
+    if (line.length >= 1 && fix.offset <= 120) { // else a detour: don't pretend we know where it drives
+      keys = buildKeys({
+        stopDist, stops, startDist: fix.dist, startTime: vehicle.timestamp,
+        nextIndex: loc.nextIndex,
+        dwellUntil: loc.atStop ? stops[loc.currentIndex].departure : null,
+      });
+      // The fix can be over a minute old: describe where the vehicle is drawn now, not where it was.
+      const { dist, standing } = keysAt(keys, now);
+      loc = locAt(stopDist, dist, standing);
+      // Predictions that already expired: use the arrival the drawn vehicle is heading for.
+      for (let i = loc.currentIndex + 1; i < stops.length; i++) {
+        const key = keys.find(([d]) => d === stopDist[i]);
+        const s = stops[i];
+        const arr = s.arrival ?? s.departure;
+        if (!key || (arr != null && arr >= key[1])) break;
+        stops[i] = { ...s, arrival: key[1], departure: Math.max(s.departure ?? 0, key[1]) };
+      }
     }
-    return { stops, realtime: false, loc, delaySec: null, ...this.routeLine(net, tripId, stops) };
+    const next = loc.nextIndex != null ? updates[loc.nextIndex] : null;
+    return { stops, realtime, loc, delaySec: next && realtime ? next[3] : null, line, stopDist, keys };
   }
 
-  /** Timed path along the streets from the vehicle's last fix through its next stops. */
-  private livePath(core: TripCore, vehicle: Vehicle): PathPoint[] | null {
-    const { line, stopDist, stops, loc } = core;
-    if (line.length < 1) return null;
-    const lo = loc.currentIndex >= 0 ? stopDist[loc.currentIndex] - 150 : -Infinity;
-    const hi = loc.nextIndex != null ? stopDist[loc.nextIndex] + 150 : Infinity;
-    const p = line.project(vehicle.lon, vehicle.lat, lo, hi);
-    if (p.offset > 120) return null; // detour / off-route: don't pretend we know where it drives
-    const atStop = loc.atStop && loc.currentIndex >= 0;
-    return buildPath({
-      line, stopDist, stops,
-      startDist: p.dist,
-      startTime: vehicle.timestamp,
-      nextIndex: atStop ? loc.currentIndex + 1 : loc.nextIndex,
-      dwellUntil: atStop ? stops[loc.currentIndex].departure : null,
-    });
+  private ferryTripCore(run: FerryRun, now: number): TripCore | null {
+    const state = ferryStateAt(run, now);
+    if (!state) return null;
+    const { leg, docked, finished, progress } = state;
+    const loc: Loc = finished
+      ? { currentIndex: 1, atStop: false, nextIndex: null, progress: 0 }
+      : { currentIndex: 0, atStop: docked, nextIndex: 1, progress: docked ? 0 : progress };
+    return { stops: ferryStops(run, state), realtime: false, loc, delaySec: null, line: leg.line, stopDist: [leg.d0, leg.d1], keys: null };
   }
 
   /** Stops, progress and street shape of a vehicle's trip (for the trip panel). */
@@ -399,12 +357,11 @@ export class TransitEngine {
     let base: Pick<TripDetails, 'kind' | 'source' | 'line' | 'operator' | 'headsign'>;
 
     if (vehicleId.startsWith('scheduled:')) {
-      const [, tripId, date] = vehicleId.split(':');
-      const trip = net.ferryTrips.find((t) => t.tripId === tripId);
-      const route = trip && net.route(trip.routeId);
-      if (!trip || !route) return null;
-      core = this.ferryTripCore(net, tripId, date, now);
-      base = { kind: 'ferry', source: 'scheduled', line: route.shortName, operator: route.agency, headsign: trip.headsign || null };
+      const run = this.ferryRuns.get(vehicleId);
+      const state = run && ferryStateAt(run, now);
+      if (!run || !state) return null;
+      core = this.ferryTripCore(run, now);
+      base = { kind: 'ferry', source: 'scheduled', line: run.route.shortName, operator: run.route.agency, headsign: state.leg.headsign || null };
     } else {
       const vehicle = this.liveVehicles.find((v) => v.id === vehicleId);
       if (!vehicle) return null;
@@ -429,7 +386,7 @@ export class TransitEngine {
     const warnings = [this.feedError, this.networkError].filter((w): w is string => !!w);
     const net = this.network;
     const liveFerryLines = new Set(this.liveVehicles.filter((v) => v.kind === 'ferry').map((v) => `${v.operator}:${v.line}`));
-    const ferries = net ? this.scheduledFerries(net, liveFerryLines) : [];
+    const ferries = net ? this.scheduledFerries(liveFerryLines) : [];
     return {
       generatedAt: Date.now(),
       feedTimestamp: this.feedTimestamp,
@@ -442,14 +399,6 @@ export class TransitEngine {
 
 // ------------------------------------------------------------------ helpers
 
-function ferryPath(core: TripCore): PathPoint[] {
-  const { line, stopDist, stops } = core;
-  return buildPath({
-    line, stopDist, stops, startDist: stopDist[0], startTime: stops[0].departure ?? stops[0].arrival ?? 0,
-    nextIndex: 1, horizonSec: 6 * 3600,
-  });
-}
-
 /** Shape vertex nearest to each stop, so the map can split the route at the vehicle. */
 function stopShapeIndex(line: Polyline, stopDist: number[]): number[] {
   return stopDist.map((d) => {
@@ -459,47 +408,39 @@ function stopShapeIndex(line: Polyline, stopDist: number[]): number[] {
   });
 }
 
-const segmentProgress = (a: TripStop, b: TripStop, lat: number, lon: number) => {
-  const da = distanceMeters(a.lat, a.lon, lat, lon);
-  const db = distanceMeters(lat, lon, b.lat, b.lon);
-  return da + db > 0 ? Math.min(1, Math.max(0, da / (da + db))) : 0;
-};
+/** A vehicle standing this close to a stop (along the route) is at it. */
+const AT_STOP_M = 80;
 
-/** Work out where on its trip a vehicle is. */
-function locate(stops: TripStop[], now: number, hint: { seqIndex: number | null; stopped: boolean; useGps?: boolean }, pos: { lat: number; lon: number }): Loc {
-  let currentIndex: number;
-  let atStop = false;
-  if (hint.seqIndex != null && hint.seqIndex >= 0) {
-    if (hint.stopped) { currentIndex = hint.seqIndex; atStop = true; }
-    else currentIndex = hint.seqIndex - 1;
-  } else if (hint.useGps && stops.length >= 2) {
-    // No stop reference: snap the GPS position to the nearest route segment that is
-    // plausible in time (within 30 min of the timetable), so loops don't confuse it.
-    let best = Infinity;
-    currentIndex = 0;
-    for (let i = 0; i < stops.length - 1; i++) {
-      const t = stops[i].departure ?? stops[i].arrival ?? now;
-      if (Math.abs(t - now) > 1800 && i > 0) continue;
-      const a = stops[i], b = stops[i + 1];
-      const d = distanceMeters(a.lat, a.lon, pos.lat, pos.lon) + distanceMeters(pos.lat, pos.lon, b.lat, b.lon)
-        - distanceMeters(a.lat, a.lon, b.lat, b.lon);
-      if (d < best) { best = d; currentIndex = i; }
-    }
-    const a = stops[currentIndex];
-    if (distanceMeters(a.lat, a.lon, pos.lat, pos.lon) < 40) atStop = true;
-    const last = stops[stops.length - 1];
-    if (distanceMeters(last.lat, last.lon, pos.lat, pos.lon) < 40) { currentIndex = stops.length - 1; atStop = true; }
-  } else {
-    // No stop reference from the vehicle: go by the clock.
-    currentIndex = -1;
-    for (let i = 0; i < stops.length; i++) {
-      const t = stops[i].departure ?? stops[i].arrival;
-      if (t != null && t <= now) currentIndex = i;
-    }
-    const s = stops[currentIndex];
-    if (s && s.arrival != null && s.arrival <= now && (s.departure ?? s.arrival) >= now) atStop = true;
-  }
-  const nextIndex = currentIndex + 1 < stops.length ? currentIndex + 1 : null;
-  const progress = atStop || currentIndex < 0 || nextIndex == null ? 0 : segmentProgress(stops[currentIndex], stops[nextIndex], pos.lat, pos.lon);
+/** Which stops a distance along the route lies between. */
+function locAt(stopDist: number[], dist: number, standing: boolean): Loc {
+  let currentIndex = -1;
+  while (currentIndex + 1 < stopDist.length && stopDist[currentIndex + 1] <= dist + 1) currentIndex++;
+  const nextIndex = currentIndex + 1 < stopDist.length ? currentIndex + 1 : null;
+  const atStop = standing && currentIndex >= 0 && dist - stopDist[currentIndex] <= AT_STOP_M;
+  const from = stopDist[currentIndex], to = nextIndex != null ? stopDist[nextIndex] : 0;
+  const progress = atStop || currentIndex < 0 || nextIndex == null || to <= from ? 0 : (dist - from) / (to - from);
   return { currentIndex, atStop, nextIndex, progress };
+}
+
+/**
+ * Where on its trip a vehicle was at its last GPS fix. The position decides; the feed's stop is
+ * only a hint for routes that pass the same street twice. (In OVapi's feed "in transit to stop N"
+ * nearly always means that N is the stop it just left, not the one it is heading for.)
+ */
+function locateFix(line: Polyline, stopDist: number[], stops: TripStop[], v: Vehicle, seqIndex: number, stopped: boolean): { dist: number; offset: number; loc: Loc } {
+  let hint = seqIndex;
+  if (hint < 0) {
+    // No stop reference: go by the clock.
+    hint = 0;
+    stops.forEach((s, i) => { if ((s.departure ?? s.arrival ?? Infinity) <= v.timestamp) hint = i; });
+  }
+  const lo = stopDist[hint];
+  const hi = stopped && seqIndex >= 0 ? lo : stopDist[hint + 1] ?? lo;
+  const p = line.projectNear(v.lon, v.lat, lo, hi);
+
+  // Standing at a stop: reported by the feed, or right next to one it isn't due to leave yet.
+  const near = stopDist.findIndex((d, i) => Math.abs(d - p.dist) <= AT_STOP_M
+    && ((stopped && i === seqIndex) || (Math.abs(d - p.dist) <= 30 && (stops[i].departure ?? 0) > v.timestamp && i >= hint)));
+  if (near >= 0) return { dist: stopDist[near], offset: p.offset, loc: locAt(stopDist, stopDist[near], true) };
+  return { ...p, loc: locAt(stopDist, p.dist, false) };
 }

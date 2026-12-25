@@ -18,10 +18,6 @@ export function amsterdamSecondsOfDay(now = Date.now()): number {
   return get('hour') * 3600 + get('minute') * 60 + get('second') + (now % 1000) / 1000;
 }
 
-/** Day number of a YYYYMMDD date (for differences in days). */
-export const dayIndex = (yyyymmdd: string) =>
-  Date.UTC(Number(yyyymmdd.slice(0, 4)), Number(yyyymmdd.slice(4, 6)) - 1, Number(yyyymmdd.slice(6, 8))) / 86_400_000;
-
 /** Epoch seconds for a GTFS time (seconds after the service day's local midnight). */
 export function serviceTimeToEpoch(serviceDate: string, seconds: number): number {
   const y = Number(serviceDate.slice(0, 4)), m = Number(serviceDate.slice(4, 6)) - 1, d = Number(serviceDate.slice(6, 8));

@@ -4,6 +4,7 @@ import {
 import * as maplibregl from 'maplibre-gl';
 import { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
 import type * as GeoJSON from 'geojson';
+import { Polyline } from '../engine/motion';
 import { TripDetails, Vehicle, VehicleKind } from '../models/vehicle';
 import { VehicleLayer } from '../map/vehicle-layer';
 
@@ -253,6 +254,8 @@ export class TransitMap implements OnDestroy {
     });
   }
 
+  private routeGeometry: { trip: TripDetails; line: Polyline } | null = null;
+
   private drawRoute(trip: TripDetails | null): void {
     const map = this.map;
     if (!map || !this.ready) return;
@@ -261,32 +264,20 @@ export class TransitMap implements OnDestroy {
     let todo: number[][] = [];
     if (trip) {
       // Follow the street shape when we have one; otherwise connect the stops.
-      const coords: number[][] = trip.shape ?? trip.stops.map((s) => [s.lon, s.lat]);
-      const stopIdx = trip.shape && trip.stopShapeIndex ? trip.stopShapeIndex : trip.stops.map((_, i) => i);
-      const cur = trip.currentIndex;
-      if (cur < 0) todo = coords;
-      else if (!pos) {
-        done = coords.slice(0, stopIdx[cur] + 1);
-        todo = coords.slice(stopIdx[cur]);
-      } else {
-        // Split the line at the vertex nearest the (animated) vehicle, searching around its current stop.
-        const lo = stopIdx[cur] ?? 0;
-        const hi = trip.nextIndex != null ? stopIdx[trip.nextIndex] ?? coords.length - 1 : coords.length - 1;
-        let k = lo, best = Infinity;
-        for (let i = Math.max(0, lo - 2); i <= Math.min(coords.length - 1, hi + 2); i++) {
-          const d = (coords[i][0] - pos[0]) ** 2 + ((coords[i][1] - pos[1]) * 1.6) ** 2;
-          if (d < best) { best = d; k = i; }
-        }
-        // Use the vertex behind the vehicle so the split doesn't jump ahead of it.
-        const next = coords[k + 1];
-        const prev = coords[k - 1];
-        const ahead = next && prev
-          ? ((next[0] - prev[0]) * (pos[0] - coords[k][0]) + (next[1] - prev[1]) * (pos[1] - coords[k][1])) > 0
-          : true;
-        const cut = ahead ? k : Math.max(0, k - 1);
-        done = [...coords.slice(0, cut + 1), pos];
-        todo = [pos, ...coords.slice(cut + 1)];
+      if (this.routeGeometry?.trip !== trip) {
+        this.routeGeometry = { trip, line: new Polyline((trip.shape ?? trip.stops.map((s) => [s.lon, s.lat])).flat()) };
       }
+      const { line } = this.routeGeometry;
+      const distOf = (stop: number) => line.cum[trip.stopShapeIndex?.[stop] ?? stop] ?? line.length;
+      const lo = trip.currentIndex >= 0 ? distOf(trip.currentIndex) : 0;
+      const hi = trip.nextIndex != null ? distOf(trip.nextIndex) : line.length;
+      // Split on the route itself, at the point nearest the (animated) vehicle. Never draw towards
+      // the vehicle: when it is off the route that would be a line straight across the map.
+      const cut = pos ? line.projectNear(pos[0], pos[1], lo, hi).dist : lo;
+      const at = line.pointAt(cut);
+      const coords = line.coords();
+      done = [...coords.filter((_, i) => line.cum[i] < cut), at];
+      todo = [at, ...coords.filter((_, i) => line.cum[i] > cut)];
     }
     const line = (c: number[][]): GeoJSON.FeatureCollection => ({
       type: 'FeatureCollection',
