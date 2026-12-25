@@ -98,8 +98,14 @@ export function stopDistances(line: Polyline, stops: { lat: number; lon: number 
   const out: number[] = [];
   let from = 0;
   for (const s of stops) {
-    // Search forward from the previous stop; the generous window avoids snapping to a later pass.
-    const p = line.project(s.lon, s.lat, from, from + 3000);
+    // Search forward from the previous stop, nearby first to avoid snapping to a later pass;
+    // look further ahead when the stop isn't there (motorway stretches between stops).
+    let p = line.project(s.lon, s.lat, from, from + 3000);
+    for (const reach of [8000, Infinity]) {
+      if (p.offset <= 100) break;
+      const further = line.project(s.lon, s.lat, from, from + reach);
+      if (further.offset < p.offset) p = further;
+    }
     const d = Math.max(from, p.dist);
     out.push(d);
     from = d;

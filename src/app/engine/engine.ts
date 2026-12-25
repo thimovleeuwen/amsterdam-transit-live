@@ -24,8 +24,11 @@ const TRIP_UPDATES_MAX_AGE_MS = 30_000;
 /** Positions older than this are considered stale and dropped. */
 const MAX_AGE_S = 10 * 60;
 
-/** [stopSequence, stopId, arrivalTime, arrivalDelay, departureTime, departureDelay] */
-type StopUpdate = [number, string, number | null, number, number | null, number];
+/** Load a trip's timetable once its live predictions end within this time. */
+const PREDICTIONS_LOW_S = 5 * 60;
+
+/** [stopSequence, stopId, arrivalTime, arrivalDelay, departureTime, departureDelay, skipped] */
+type StopUpdate = [number, string, number | null, number, number | null, number, boolean];
 type Loc = { currentIndex: number; atStop: boolean; nextIndex: number | null; progress: number };
 interface TripCore {
   stops: TripStop[];
@@ -200,6 +203,7 @@ export class TransitEngine {
             u.stopSequence ?? 0, u.stopId ?? '',
             u.arrival?.time != null ? Number(u.arrival.time) : null, u.arrival?.delay ?? 0,
             u.departure?.time != null ? Number(u.departure.time) : null, u.departure?.delay ?? 0,
+            u.scheduleRelationship === transit_realtime.TripUpdate.StopTimeUpdate.ScheduleRelationship.SKIPPED,
           ]);
           rows.sort((a, b) => a[0] - b[0]);
           next.set(e.id, rows);
@@ -226,12 +230,16 @@ export class TransitEngine {
     }
     this.pathsBuiltAt = this.tripUpdatesAt;
 
-    // Trips without live predictions fall back to the timetable: load those routes' stop
-    // times in the background and recompute on the next refresh.
+    // Live predictions often stop halfway the trip (or are missing): load the timetable of trips
+    // about to run out in the background, and recompute on the next refresh.
     const missing = vehicles
       .map((v) => this.liveMeta.get(v.id))
       .filter((m): m is LiveMeta => !!m?.tripId && !this.planned.has(m.tripId))
-      .filter((m) => (this.tripUpdates.get(`${m.tripId}:${m.startDate}`)?.length ?? 0) < 2)
+      .filter((m) => {
+        const rows = this.tripUpdates.get(`${m.tripId}:${m.startDate}`) ?? [];
+        const last = rows[rows.length - 1];
+        return rows.length < 2 || (last[2] ?? last[4] ?? 0) < now + PREDICTIONS_LOW_S;
+      })
       .map((m) => m.tripId);
     if (missing.length && this.tripUpdates.size) {
       for (const id of missing) this.planned.set(id, null);
@@ -276,7 +284,7 @@ export class TransitEngine {
 
   /** Street geometry for a trip (its GTFS shape, else straight lines between stops), cached. */
   private routeLine(net: Network, tripId: string, stops: TripStop[]) {
-    const key = `${tripId}:${stops.length}:${stops[0]?.stopId}`;
+    const key = `${tripId}:${stops.map((s) => s.stopId).join()}`;
     let r = this.routeLineCache.get(key);
     if (!r) {
       const shape = net.tripShape(tripId);
@@ -291,17 +299,10 @@ export class TransitEngine {
   private liveTripCore(net: Network, vehicle: Vehicle, now: number): TripCore | null {
     const meta = this.liveMeta.get(vehicle.id);
     if (!meta) return null;
-    let updates = this.tripUpdates.get(vehicle.id) ?? this.tripUpdates.get(`${meta.tripId}:${meta.startDate}`) ?? [];
-    const realtime = updates.length >= 2;
+    const live = this.tripUpdates.get(vehicle.id) ?? this.tripUpdates.get(`${meta.tripId}:${meta.startDate}`) ?? [];
+    const realtime = live.filter((u) => !u[6]).length >= 2;
     const planned = this.planned.get(meta.tripId);
-    if (!realtime && planned && meta.startDate) {
-      // No (or only a single-stop) prediction for this trip: use the timetable, shifted by
-      // the delay of that single prediction when there is one.
-      const delay = updates.length ? updates[0][5] || updates[0][3] : 0;
-      updates = planned.map(([id, arr, dep], i): StopUpdate => [
-        i + 1, id, serviceTimeToEpoch(meta.startDate, arr) + delay, delay, serviceTimeToEpoch(meta.startDate, dep) + delay, delay,
-      ]);
-    }
+    const updates = (planned && meta.startDate ? completeUpdates(live, planned, meta.startDate) : live).filter((u) => !u[6]);
     if (updates.length < 2) return null;
     const stops: TripStop[] = updates.map(([, id, arr, arrDelay, dep, depDelay]) => {
       const s = net.stop(id) ?? { name: `Stop ${id}`, lat: vehicle.lat, lon: vehicle.lon };
@@ -310,7 +311,7 @@ export class TransitEngine {
         scheduledArrival: arr != null ? arr - arrDelay : null, scheduledDeparture: dep != null ? dep - depDelay : null,
       };
     });
-    const seqIndex = realtime && meta.stopSeq != null ? updates.findIndex((u) => u[0] === meta.stopSeq) : -1;
+    const seqIndex = meta.stopSeq != null ? updates.findIndex((u) => u[0] === meta.stopSeq) : -1;
     const { line, stopDist } = this.routeLine(net, meta.tripId, stops);
     const fix = locateFix(line, stopDist, stops, vehicle, seqIndex, meta.status === 'STOPPED_AT');
     let loc = fix.loc;
@@ -366,6 +367,14 @@ export class TransitEngine {
       const vehicle = this.liveVehicles.find((v) => v.id === vehicleId);
       if (!vehicle) return null;
       await this.ensureTripUpdates();
+      const tripId = this.liveMeta.get(vehicle.id)?.tripId;
+      if (tripId && !this.planned.get(tripId)) {
+        const planned = await net.plannedStops(tripId);
+        if (planned) {
+          this.planned.set(tripId, planned);
+          this.pathsBuiltAt = 0; // redraw the vehicle's path with the full trip too
+        }
+      }
       core = this.liveTripCore(net, vehicle, now);
       base = { kind: vehicle.kind, source: 'live', line: vehicle.line, operator: vehicle.operator, headsign: vehicle.headsign };
     }
@@ -398,6 +407,44 @@ export class TransitEngine {
 }
 
 // ------------------------------------------------------------------ helpers
+
+/**
+ * All stops of a trip: live predictions where the feed has them, else the timetable plus the last
+ * known delay. The feed only lists stops until a vehicle is expected to be back on schedule, and
+ * leaves out stops where the delay doesn't change.
+ */
+function completeUpdates(live: StopUpdate[], planned: StopTimeRow[], startDate: string): StopUpdate[] {
+  const matched = new Map<number, StopUpdate>();
+  let from = 0;
+  for (const u of live) {
+    const i = planned[u[0] - 1]?.[0] === u[1] && u[0] > from ? u[0] - 1 : planned.findIndex((p, k) => k >= from && p[0] === u[1]);
+    if (i < 0) return live; // the vehicle drives another route than the timetable's: trust the feed
+    matched.set(i, u);
+    from = i + 1;
+  }
+  const first = live.find((u) => !u[6]);
+  let delay = first ? first[5] || first[3] : 0;
+  let earliest = -Infinity;
+  // For each stop, the next live time after it: filled-in times must not be later than that.
+  const latest: number[] = new Array(planned.length).fill(Infinity);
+  for (let i = planned.length - 2; i >= 0; i--) {
+    const next = matched.get(i + 1);
+    latest[i] = Math.min(latest[i + 1], (next && !next[6] ? next[2] ?? next[4] : null) ?? Infinity);
+  }
+  return planned.map(([id, arr, dep], i): StopUpdate => {
+    let row = matched.get(i);
+    if (row) {
+      if (!row[6]) delay = row[4] != null ? row[5] : row[3];
+    } else {
+      const clamp = (t: number) => Math.max(earliest, Math.min(latest[i], t));
+      const a = clamp(serviceTimeToEpoch(startDate, arr) + delay);
+      const d = Math.max(a, clamp(serviceTimeToEpoch(startDate, dep) + delay));
+      row = [i + 1, id, a, delay, d, delay, false];
+    }
+    if (!row[6]) earliest = Math.max(earliest, row[4] ?? row[2] ?? earliest);
+    return row;
+  });
+}
 
 /** Shape vertex nearest to each stop, so the map can split the route at the vehicle. */
 function stopShapeIndex(line: Polyline, stopDist: number[]): number[] {

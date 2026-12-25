@@ -40,7 +40,9 @@ longer than the timetable). Ferries leave on the timetabled minute, arrive early
 their next departure. The constants are in `src/app/engine/ferries.ts`. If live ferry positions show up in the feed, they
 replace the estimate for that line automatically.
 
-If a bus trip has no live predictions, its route and times come from the timetable (marked "Timetable times").
+The feed often predicts only part of a trip. The remaining stops come from the timetable plus the last known
+delay, and stops the feed marks as skipped are left out. If a trip has no live predictions at all, its route and
+times come from the timetable (marked "Timetable times").
 
 Map: [OpenFreeMap](https://openfreemap.org) vector tiles (OpenStreetMap data, 3D building heights) rendered with MapLibre GL;
 vehicles are procedural three.js models drawn in a MapLibre custom layer. Bus colours roughly follow operator liveries.
