@@ -3,8 +3,8 @@ import { VehiclesResponse } from '../models/vehicle';
 import { TransitEngine } from '../engine/engine';
 
 /**
- * How often the dashboard pulls fresh feed data. Vehicles move continuously in between
- * along their predicted paths, so this only affects how fast corrections arrive.
+ * How often the dashboard pulls fresh feed data. Vehicles send a GPS position about once a
+ * minute; polling more often than that makes new ones show up sooner.
  */
 export const REFRESH_MS = 10_000;
 

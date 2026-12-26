@@ -24,8 +24,16 @@ const TRIP_UPDATES_MAX_AGE_MS = 30_000;
 /** Positions older than this are considered stale and dropped. */
 const MAX_AGE_S = 10 * 60;
 
-/** Load a trip's timetable once its live predictions end within this time. */
-const PREDICTIONS_LOW_S = 5 * 60;
+/** GPS further from the route than this (metres) is shown as is instead of on the road. */
+const ON_ROUTE_M = 40;
+/** A vehicle drives to its newest GPS position in half the time it really took, within these seconds. */
+const GLIDE_MIN_S = 5;
+const GLIDE_MAX_S = 30;
+/** Don't replay the road between two fixes that are further apart than this. */
+const GLIDE_MAX_GAP_S = 180;
+
+/** How a vehicle is drawn: along `keys` ([distance, time]) to its GPS position, then standing there. */
+interface Drawn { tripId: string; timestamp: number; lineLength: number; keys: [number, number][] }
 
 /** [stopSequence, stopId, arrivalTime, arrivalDelay, departureTime, departureDelay, skipped] */
 type StopUpdate = [number, string, number | null, number, number | null, number, boolean];
@@ -37,7 +45,7 @@ interface TripCore {
   delaySec: number | null;
   line: Polyline;
   stopDist: number[];
-  /** Expected movement along `line`, null when unknown. */
+  /** Movement along `line` as drawn, null when the vehicle is off its route. */
   keys: [number, number][] | null;
 }
 interface LiveMeta { tripId: string; startDate: string; stopSeq: number | null; status: string | null }
@@ -57,6 +65,8 @@ export class TransitEngine {
   private tripUpdatesInFlight: Promise<void> | null = null;
   /** Timetabled stops of bus trips, for trips without live predictions. */
   private readonly planned = new Map<string, StopTimeRow[] | null>();
+  /** Current movement of each live vehicle, kept until its next GPS fix. */
+  private readonly drawn = new Map<string, Drawn>();
   private readonly routeLineCache = new Map<string, { line: Polyline; stopDist: number[] }>();
   /** Simulated ferries by vehicle id, rebuilt with the network. */
   private ferryRuns = new Map<string, FerryRun>();
@@ -220,26 +230,30 @@ export class TransitEngine {
     await this.tripUpdatesInFlight;
   }
 
-  /** (Re)compute each live vehicle's predicted street path from the latest stop predictions. */
+  /** (Re)compute each live vehicle's movement along the road to its latest GPS position. */
   private async updatePaths(vehicles: Vehicle[], net: Network): Promise<void> {
     const now = Date.now() / 1000;
     for (const v of vehicles) {
       const core = this.liveTripCore(net, v, now);
       v.path = core?.keys ? keysToPath(core.line, core.keys) : null;
+      if (core?.keys) {
+        // Face along the road at the GPS position.
+        const d = core.keys[core.keys.length - 1][0];
+        const [lon0, lat0] = core.line.pointAt(d - 5), [lon1, lat1] = core.line.pointAt(d + 5);
+        v.bearing = bearingDegrees(lat0, lon0, lat1, lon1);
+      }
       if (core) v.nextStop = core.loc.nextIndex != null ? core.stops[core.loc.nextIndex].name : null;
     }
     this.pathsBuiltAt = this.tripUpdatesAt;
+    const ids = new Set(vehicles.map((v) => v.id));
+    for (const id of this.drawn.keys()) if (!ids.has(id)) this.drawn.delete(id);
 
-    // Live predictions often stop halfway the trip (or are missing): load the timetable of trips
-    // about to run out in the background, and recompute on the next refresh.
+    // Trips without live predictions: load their timetable in the background (it links the vehicle
+    // to its route) and recompute on the next refresh.
     const missing = vehicles
       .map((v) => this.liveMeta.get(v.id))
       .filter((m): m is LiveMeta => !!m?.tripId && !this.planned.has(m.tripId))
-      .filter((m) => {
-        const rows = this.tripUpdates.get(`${m.tripId}:${m.startDate}`) ?? [];
-        const last = rows[rows.length - 1];
-        return rows.length < 2 || (last[2] ?? last[4] ?? 0) < now + PREDICTIONS_LOW_S;
-      })
+      .filter((m) => (this.tripUpdates.get(`${m.tripId}:${m.startDate}`)?.length ?? 0) < 2)
       .map((m) => m.tripId);
     if (missing.length && this.tripUpdates.size) {
       for (const id of missing) this.planned.set(id, null);
@@ -316,18 +330,20 @@ export class TransitEngine {
     const fix = locateFix(line, stopDist, stops, vehicle, seqIndex, meta.status === 'STOPPED_AT');
     let loc = fix.loc;
     let keys: [number, number][] | null = null;
-    if (line.length >= 1 && fix.offset <= 120) { // else a detour: don't pretend we know where it drives
-      keys = buildKeys({
+    if (line.length >= 1 && fix.offset <= ON_ROUTE_M) {
+      keys = this.driveToFix(vehicle, meta.tripId, line, fix.dist);
+      // Until the drawn vehicle has reached the fix, describe where it is drawn.
+      if (now < keys[keys.length - 1][1]) loc = locAt(stopDist, keysAt(keys, now).dist, false);
+
+      // Predictions only affect the listed times. Where one already expired at the time of the
+      // fix, estimate the arrival from the GPS position instead.
+      const eta = buildKeys({
         stopDist, stops, startDist: fix.dist, startTime: vehicle.timestamp,
-        nextIndex: loc.nextIndex,
-        dwellUntil: loc.atStop ? stops[loc.currentIndex].departure : null,
+        nextIndex: fix.loc.nextIndex,
+        dwellUntil: fix.loc.atStop ? stops[fix.loc.currentIndex].departure : null,
       });
-      // The fix can be over a minute old: describe where the vehicle is drawn now, not where it was.
-      const { dist, standing } = keysAt(keys, now);
-      loc = locAt(stopDist, dist, standing);
-      // Predictions that already expired: use the arrival the drawn vehicle is heading for.
-      for (let i = loc.currentIndex + 1; i < stops.length; i++) {
-        const key = keys.find(([d]) => d === stopDist[i]);
+      for (let i = fix.loc.currentIndex + 1; i < stops.length; i++) {
+        const key = eta.find(([d]) => d === stopDist[i]);
         const s = stops[i];
         const arr = s.arrival ?? s.departure;
         if (!key || (arr != null && arr >= key[1])) break;
@@ -336,6 +352,26 @@ export class TransitEngine {
     }
     const next = loc.nextIndex != null ? updates[loc.nextIndex] : null;
     return { stops, realtime, loc, delaySec: next && realtime ? next[3] : null, line, stopDist, keys };
+  }
+
+  /**
+   * Movement of a live vehicle: along the road from where it is drawn now to its newest GPS
+   * position, and never beyond it. It stands there until the next fix comes in.
+   */
+  private driveToFix(vehicle: Vehicle, tripId: string, line: Polyline, dist: number): [number, number][] {
+    const prev = this.drawn.get(vehicle.id);
+    const sameRoute = prev && prev.tripId === tripId && Math.abs(prev.lineLength - line.length) < 1;
+    if (sameRoute && prev.timestamp === vehicle.timestamp) return prev.keys;
+
+    const now = Date.now() / 1000;
+    const from = sameRoute ? keysAt(prev.keys, now).dist : dist;
+    const gap = sameRoute ? vehicle.timestamp - prev.timestamp : Infinity;
+    // Going back (GPS noise) or too long without a fix: place it at the fix directly.
+    const keys: [number, number][] = dist > from && gap <= GLIDE_MAX_GAP_S
+      ? [[from, now], [dist, now + Math.min(GLIDE_MAX_S, Math.max(GLIDE_MIN_S, gap / 2))]]
+      : [[dist, now], [dist, now]];
+    this.drawn.set(vehicle.id, { tripId, timestamp: vehicle.timestamp, lineLength: line.length, keys });
+    return keys;
   }
 
   private ferryTripCore(run: FerryRun, now: number): TripCore | null {
@@ -372,7 +408,6 @@ export class TransitEngine {
         const planned = await net.plannedStops(tripId);
         if (planned) {
           this.planned.set(tripId, planned);
-          this.pathsBuiltAt = 0; // redraw the vehicle's path with the full trip too
         }
       }
       core = this.liveTripCore(net, vehicle, now);
@@ -488,6 +523,6 @@ function locateFix(line: Polyline, stopDist: number[], stops: TripStop[], v: Veh
   // Standing at a stop: reported by the feed, or right next to one it isn't due to leave yet.
   const near = stopDist.findIndex((d, i) => Math.abs(d - p.dist) <= AT_STOP_M
     && ((stopped && i === seqIndex) || (Math.abs(d - p.dist) <= 30 && (stops[i].departure ?? 0) > v.timestamp && i >= hint)));
-  if (near >= 0) return { dist: stopDist[near], offset: p.offset, loc: locAt(stopDist, stopDist[near], true) };
+  if (near >= 0) return { ...p, loc: locAt(stopDist, stopDist[near], true) };
   return { ...p, loc: locAt(stopDist, p.dist, false) };
 }

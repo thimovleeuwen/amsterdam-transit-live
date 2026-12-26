@@ -1,7 +1,7 @@
 /**
  * MapLibre custom layer that draws every vehicle as a 3D three.js model and moves it in real
- * time: along its predicted street path when the server provides one (live buses and timetable
- * ferries), otherwise by easing between position updates.
+ * time: along the street path to its newest GPS position (live vehicles) or its timetable path
+ * (ferries), otherwise by easing between position updates.
  *
  * Local scene frame (metres, origin at central Amsterdam): +X east, +Y up, +Z south.
  */
@@ -24,7 +24,7 @@ interface Track {
   heading: number;
   t0: number;
   duration: number;
-  /** Predicted path in local metres + epoch seconds (null = ease between fixes). */
+  /** Timed path in local metres + epoch seconds (null = ease between fixes). */
   path: { x: Float64Array; z: Float64Array; t: Float64Array } | null;
   /** Offset blended out after a new prediction, so corrections glide instead of jumping. */
   corr: { dx: number; dz: number; t0: number };

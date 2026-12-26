@@ -25,13 +25,13 @@ Everything runs in the browser; the site is fully static.
 |---|---|---|
 | Static network data | `public/data/` built by `scripts/build-data.ts` (nightly in GitHub Actions) | Bus, tram and ferry routes, stops, simplified street shapes, ferry timetables (`network.json`) and per-route bus and tram timetables (`stoptimes/`), extracted from the national GTFS `https://gtfs.ovapi.nl/nl/gtfs-nl.zip` via HTTP range requests. |
 | Live data | `https://gtfs.ovapi.nl/nl/vehiclePositions.pb` and `tripUpdates.pb` (OVapi GTFS-realtime, NDOV open data) | Fetched through a small CORS relay (`worker/`, a Cloudflare Worker), because the feeds send no CORS headers. The worker caches them for 10 s / 30 s, so all visitors share one upstream request. |
-| Engine | `src/app/engine/` | Decodes the protobuf feeds, keeps Amsterdam buses, trams and ferries, predicts paths, estimates ferries, builds trip details. |
+| Engine | `src/app/engine/` | Decodes the protobuf feeds, keeps Amsterdam buses, trams and ferries, moves vehicles to their GPS positions, estimates ferries, builds trip details. |
 
-**Real-time movement:** buses and trams report GPS only every 20–60 s. Between fixes the engine predicts each
-vehicle's path along its route's street geometry (GTFS `shapes.txt`), timed by the live stop predictions
-(arrive, dwell, depart). The map moves vehicles along that path every frame and blends out the
-difference when a new fix arrives, so they drive smoothly instead of jumping. Vehicles without a route
-match fall back to easing between fixes.
+**Real-time movement:** buses and trams report GPS about once a minute, and that position always leads. When
+a new fix comes in, the vehicle drives along its route's street geometry (GTFS `shapes.txt`) to that point in at
+most 30 seconds, and waits there for the next one. It is never drawn past its last GPS position; live predictions
+and the timetable are only used for the listed times. A vehicle more than 40 m off its route is shown at its raw
+GPS position. The trip card shows how old the GPS position is.
 
 **Ferries:** GVB ferries (F1–F7, F20–F22) currently publish no GPS in the open feed, so their positions
 are *estimated from the timetable* (dashed markers). The timetable rounds short crossings up a lot, so the
@@ -68,7 +68,7 @@ vehicles are procedural three.js models drawn in a MapLibre custom layer. Bus co
 
 - `scripts/` – `build-data.ts` (static data), GTFS range-request reader, timetable extraction
 - `worker/` – Cloudflare Worker: CORS relay + shared cache for the realtime feeds
-- `src/app/engine/` – in-browser engine (`engine.ts`), network data loader, path prediction (`motion.ts`)
+- `src/app/engine/` – in-browser engine (`engine.ts`), network data loader, movement along routes (`motion.ts`)
 - `src/app/services/` – refresh loop (`vehicle.service.ts`, every 10 s) and selected trip (`trip.service.ts`)
 - `src/app/components/transit-map.ts` – MapLibre 3D map, route drawing, labels, camera (intro, orbit, follow, ⌘-drag)
 - `src/app/map/vehicle-layer.ts` – three.js custom layer: animated vehicles, picking

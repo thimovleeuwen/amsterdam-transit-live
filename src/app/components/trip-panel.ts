@@ -87,6 +87,14 @@ export class TripPanel {
     return at == null ? null : Math.round(at - this.nowSec());
   });
 
+  /** Age of the GPS position of a live vehicle. */
+  readonly gpsAge = computed(() => {
+    const v = this.vehicle();
+    if (v.source !== 'live' || !v.timestamp) return null;
+    const sec = Math.max(0, Math.round(this.nowSec() - v.timestamp));
+    return sec < 90 ? `${sec} s ago` : `${Math.round(sec / 60)} min ago`;
+  });
+
   readonly tripProgress = computed(() => {
     const t = this.trip();
     if (!t || t.stops.length < 2) return 0;
