@@ -154,7 +154,7 @@ h2 { margin: 0 0 6px; font-size: 12px; font-weight: 800; text-transform: upperca
 
 .map-tools {
   position: absolute; z-index: 3; top: 12px; left: 12px;
-  display: flex; gap: 6px;
+  display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(100% - 76px);
 }
 .tool {
   padding: 8px 12px; border: 0; border-radius: 10px;
@@ -164,6 +164,17 @@ h2 { margin: 0 0 6px; font-size: 12px; font-weight: 800; text-transform: upperca
 }
 .tool:hover { background: var(--gvb-sky); }
 .tool[aria-pressed="true"] { background: var(--gvb-blue); color: #fff; }
+.tool-switch {
+  display: flex; padding: 3px; gap: 2px; border-radius: 10px;
+  background: var(--surface-1); box-shadow: var(--shadow);
+}
+.tool-switch button {
+  padding: 5px 10px; border: 0; border-radius: 7px;
+  background: none; color: var(--gvb-navy);
+  font-weight: 700; font-size: 12px; white-space: nowrap; cursor: pointer;
+}
+.tool-switch button:hover { background: var(--gvb-sky); }
+.tool-switch button[aria-pressed="true"] { background: var(--gvb-blue); color: #fff; }
 .tool-hint {
   align-self: center; margin-left: 4px;
   padding: 6px 10px; border-radius: 10px;
@@ -263,6 +274,7 @@ h2 { margin: 0 0 6px; font-size: 12px; font-weight: 800; text-transform: upperca
 
   .map-tools { top: calc(10px + env(safe-area-inset-top)); left: 10px; }
   .tool { padding: 9px 12px; }
+  .tool-switch button { padding: 7px 10px; }
   .legend { display: none; }
   .hide-touch { display: none; }
 

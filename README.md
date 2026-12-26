@@ -33,6 +33,9 @@ most 30 seconds, and waits there for the next one. It is never drawn past its la
 and the timetable are only used for the listed times. A vehicle more than 40 m off its route is shown at its raw
 GPS position. The trip card shows how old the GPS position is.
 
+That is the default, "GPS only". The "Smooth" switch on the map keeps vehicles driving from their last GPS position on
+live predictions and the timetable, and corrects them when a new fix arrives. The choice is remembered in the browser.
+
 **Ferries:** GVB ferries (F1–F7, F20–F22) currently publish no GPS in the open feed, so their positions
 are *estimated from the timetable* (dashed markers). The timetable rounds short crossings up a lot, so the
 sailing time is estimated from the distance instead (accelerate, cruise at ~14 km/h, slow down to dock; never

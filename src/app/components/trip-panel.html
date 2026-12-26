@@ -56,7 +56,7 @@
         @if (delayText(); as d) { <span class="badge" [class]="'badge badge-' + d.cls">{{ d.text }}</span> }
         <span class="badge badge-src">{{ t.realtime ? 'Live predictions' : 'Timetable times' }}</span>
         @if (v.source === 'scheduled') { <span class="badge badge-src">Position estimated</span> }
-        @if (gpsAge(); as age) { <span class="badge badge-src">GPS {{ age }}</span> }
+        @if (gpsAge(); as age) { <span class="badge badge-src">{{ smooth() ? 'Predicted from GPS ' + age : 'GPS ' + age }}</span> }
       </div>
     </div>
 

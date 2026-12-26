@@ -130,6 +130,11 @@
         <span aria-hidden="true">⟳</span> Orbit
       </button>
       <button type="button" class="tool" (click)="resetFilters()">Reset view</button>
+      <div class="tool-switch" role="group" aria-label="Movement of buses and trams">
+        @for (m of motionModes; track m.mode) {
+          <button type="button" [attr.aria-pressed]="motion() === m.mode" [title]="m.hint" (click)="setMotion(m.mode)">{{ m.label }}</button>
+        }
+      </div>
       <span class="tool-hint hide-touch"><kbd>{{ isMac ? '⌘' : 'Ctrl' }}</kbd> + drag to tilt &amp; rotate</span>
     </div>
 
@@ -142,7 +147,7 @@
     </div>
 
     @if (selected(); as v) {
-      <app-trip-panel class="trip" [vehicle]="v" [trip]="trip()" [loading]="tripLoading()" [now]="now()"
+      <app-trip-panel class="trip" [vehicle]="v" [trip]="trip()" [loading]="tripLoading()" [now]="now()" [smooth]="motion() === 'smooth'"
                       [following]="follow()" [expanded]="tripExpanded()" [class.expanded]="tripExpanded()"
                       (toggleSize)="tripExpanded.set(!tripExpanded())" (close)="select(null)" (flyTo)="flyToSelected()" (toggleFollow)="toggleFollow()" />
     }

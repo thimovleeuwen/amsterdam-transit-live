@@ -24,6 +24,11 @@ const TRIP_UPDATES_MAX_AGE_MS = 30_000;
 /** Positions older than this are considered stale and dropped. */
 const MAX_AGE_S = 10 * 60;
 
+/** How live vehicles move: only up to their last GPS position, or predicted onwards from it. */
+export type MotionMode = 'gps' | 'smooth';
+
+/** Smooth mode: load a trip's timetable once its live predictions end within this time. */
+const PREDICTIONS_LOW_S = 5 * 60;
 /** GPS further from the route than this (metres) is shown as is instead of on the road. */
 const ON_ROUTE_M = 40;
 /** A vehicle drives to its newest GPS position in half the time it really took, within these seconds. */
@@ -78,6 +83,22 @@ export class TransitEngine {
 
   /** @param feedBase URL prefix of the relay serving vehiclePositions.pb and tripUpdates.pb */
   constructor(private readonly feedBase: string, private readonly dataUrl = 'data') {}
+
+  private motion: MotionMode = 'gps';
+
+  /** Switch how live vehicles move; returns the current picture redrawn that way. */
+  async setMotion(mode: MotionMode): Promise<VehiclesResponse> {
+    if (mode !== this.motion) {
+      this.motion = mode;
+      this.drawn.clear();
+      if (this.network) {
+        // New objects, so the map notices the change.
+        this.liveVehicles = this.liveVehicles.map((v) => ({ ...v }));
+        await this.updatePaths(this.liveVehicles, this.network);
+      }
+    }
+    return this.buildResponse();
+  }
 
   /** Refresh everything that is due and return the current picture. */
   async refresh(): Promise<VehiclesResponse> {
@@ -243,8 +264,8 @@ export class TransitEngine {
       const core = this.liveTripCore(net, v, now);
       v.path = core?.keys ? keysToPath(core.line, core.keys) : null;
       if (core?.keys) {
-        // Face along the road at the GPS position.
-        const d = core.keys[core.keys.length - 1][0];
+        // Face along the road.
+        const d = keysAt(core.keys, now).dist;
         const [lon0, lat0] = core.line.pointAt(d - 5), [lon1, lat1] = core.line.pointAt(d + 5);
         v.bearing = bearingDegrees(lat0, lon0, lat1, lon1);
       }
@@ -255,11 +276,17 @@ export class TransitEngine {
     for (const id of this.drawn.keys()) if (!ids.has(id)) this.drawn.delete(id);
 
     // Trips without live predictions: load their timetable in the background (it links the vehicle
-    // to its route) and recompute on the next refresh.
+    // to its route) and recompute on the next refresh. Smooth mode also needs it for trips whose
+    // predictions are about to run out, to keep the vehicle moving.
     const missing = vehicles
       .map((v) => this.liveMeta.get(v.id))
       .filter((m): m is LiveMeta => !!m?.tripId && !this.planned.has(m.tripId))
-      .filter((m) => (this.tripUpdates.get(`${m.tripId}:${m.startDate}`)?.length ?? 0) < 2)
+      .filter((m) => {
+        const rows = this.tripUpdates.get(`${m.tripId}:${m.startDate}`) ?? [];
+        if (rows.length < 2) return true;
+        const last = rows[rows.length - 1];
+        return this.motion === 'smooth' && (last[2] ?? last[4] ?? 0) < now + PREDICTIONS_LOW_S;
+      })
       .map((m) => m.tripId);
     if (missing.length && this.tripUpdates.size) {
       for (const id of missing) this.planned.set(id, null);
@@ -337,17 +364,23 @@ export class TransitEngine {
     let loc = fix.loc;
     let keys: [number, number][] | null = null;
     if (line.length >= 1 && fix.offset <= ON_ROUTE_M) {
-      keys = this.driveToFix(vehicle, meta.tripId, line, fix.dist);
-      // Until the drawn vehicle has reached the fix, describe where it is drawn.
-      if (now < keys[keys.length - 1][1]) loc = locAt(stopDist, keysAt(keys, now).dist, false);
-
-      // Predictions only affect the listed times. Where one already expired at the time of the
-      // fix, estimate the arrival from the GPS position instead.
+      /** Expected movement from the GPS position through the next stops. */
       const eta = buildKeys({
         stopDist, stops, startDist: fix.dist, startTime: vehicle.timestamp,
         nextIndex: fix.loc.nextIndex,
         dwellUntil: fix.loc.atStop ? stops[fix.loc.currentIndex].departure : null,
       });
+      if (this.motion === 'smooth') {
+        keys = eta;
+        const { dist, standing } = keysAt(keys, now);
+        loc = locAt(stopDist, dist, standing);
+      } else {
+        keys = this.driveToFix(vehicle, meta.tripId, line, fix.dist);
+        // Until the drawn vehicle has reached the fix, describe where it is drawn.
+        if (now < keys[keys.length - 1][1]) loc = locAt(stopDist, keysAt(keys, now).dist, false);
+      }
+      // Where a prediction had already expired at the time of the fix, list the arrival estimated
+      // from the GPS position instead.
       for (let i = fix.loc.currentIndex + 1; i < stops.length; i++) {
         const key = eta.find(([d]) => d === stopDist[i]);
         const s = stops[i];
@@ -361,7 +394,7 @@ export class TransitEngine {
   }
 
   /**
-   * Movement of a live vehicle: along the road from where it is drawn now to its newest GPS
+   * GPS-only movement of a live vehicle: along the road from where it is drawn now to its newest GPS
    * position, and never beyond it. It stands there until the next fix comes in.
    */
   private driveToFix(vehicle: Vehicle, tripId: string, line: Polyline, dist: number): [number, number][] {

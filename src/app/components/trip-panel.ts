@@ -31,6 +31,8 @@ export class TripPanel {
   /** Header tapped (phones: expand / shrink the sheet). */
   readonly toggleSize = output<void>();
   readonly expanded = input(false);
+  /** Position is predicted between GPS fixes. */
+  readonly smooth = input(false);
 
   private readonly timeline = viewChild<ElementRef<HTMLElement>>('timeline');
   private readonly body = viewChild<ElementRef<HTMLElement>>('body');

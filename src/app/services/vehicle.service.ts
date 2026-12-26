@@ -1,6 +1,6 @@
 import { Injectable, computed, signal } from '@angular/core';
 import { VehiclesResponse } from '../models/vehicle';
-import { TransitEngine } from '../engine/engine';
+import { type MotionMode, TransitEngine } from '../engine/engine';
 
 /**
  * How often the dashboard pulls fresh feed data. Vehicles send a GPS position about once a
@@ -23,6 +23,17 @@ async function feedBase(): Promise<string> {
   return 'feed';
 }
 
+const MOTION_KEY = 'motion';
+
+/** The visitor's last choice; GPS only unless they picked smooth. */
+function savedMotion(): MotionMode {
+  try {
+    return localStorage.getItem(MOTION_KEY) === 'smooth' ? 'smooth' : 'gps';
+  } catch {
+    return 'gps'; // storage blocked
+  }
+}
+
 type State =
   | { status: 'loading' }
   | { status: 'ok'; data: VehiclesResponse };
@@ -35,7 +46,11 @@ export class VehicleService {
   /** Data clock minus browser clock (ms); 0 now that the engine runs in the browser. */
   readonly clockOffsetMs = signal(0);
 
+  /** How buses and trams move between GPS positions. */
+  readonly motion = signal<MotionMode>(savedMotion());
+
   constructor() {
+    void this.enginePromise.then((engine) => engine.setMotion(this.motion()));
     const tick = async () => {
       const engine = await this.enginePromise;
       try {
@@ -48,6 +63,13 @@ export class VehicleService {
       }
     };
     void tick();
+  }
+
+  async setMotion(mode: MotionMode): Promise<void> {
+    this.motion.set(mode);
+    try { localStorage.setItem(MOTION_KEY, mode); } catch { /* storage blocked: lasts this visit */ }
+    const data = await (await this.enginePromise).setMotion(mode);
+    if (this.state().status === 'ok') this.state.set({ status: 'ok', data });
   }
 
   /** Trip details for the trip panel. */

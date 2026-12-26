@@ -59,6 +59,11 @@ export class App {
   readonly error = this.service.error;
   readonly response = this.service.response;
   readonly clockOffsetMs = this.service.clockOffsetMs;
+  readonly motion = this.service.motion;
+  readonly motionModes = [
+    { mode: 'gps', label: 'GPS only', hint: 'Vehicles move to their last GPS position and wait there' },
+    { mode: 'smooth', label: 'Smooth', hint: 'Vehicles keep moving on predicted times between GPS positions' },
+  ] as const;
   readonly otherWarnings = computed(() => (this.response()?.warnings ?? []).filter((w) => w !== this.error()));
 
   // ---- filters
@@ -252,6 +257,10 @@ export class App {
     const on = !this.follow();
     this.follow.set(on);
     if (on) { this.orbit.set(false); this.flyToSelected(); }
+  }
+
+  setMotion(mode: 'gps' | 'smooth'): void {
+    void this.service.setMotion(mode);
   }
 
   toggleOrbit(): void {
