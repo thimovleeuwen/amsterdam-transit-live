@@ -57,6 +57,7 @@ export class TransitEngine {
   private feedTimestamp: number | null = null;
   private feedError: string | null = null;
   private positionsEtag: string | null = null;
+  private tripUpdatesEtag: string | null = null;
   private readonly liveMeta = new Map<string, LiveMeta>();
   private readonly lastPos = new Map<string, { lat: number; lon: number; bearing: number | null }>();
   private tripUpdates = new Map<string, StopUpdate[]>();
@@ -200,7 +201,11 @@ export class TransitEngine {
     if (Date.now() - this.tripUpdatesAt < TRIP_UPDATES_MAX_AGE_MS) return;
     this.tripUpdatesInFlight ??= (async () => {
       try {
-        const res = await this.fetchFeed('tripUpdates.pb');
+        const res = await this.fetchFeed('tripUpdates.pb', this.tripUpdatesEtag);
+        if (res.status === 304) { // still the same predictions
+          this.tripUpdatesAt = Date.now();
+          return;
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const feed = transit_realtime.FeedMessage.decode(new Uint8Array(await res.arrayBuffer()));
         const next = new Map<string, StopUpdate[]>();
@@ -220,6 +225,7 @@ export class TransitEngine {
           if (tu.trip?.tripId) next.set(`${tu.trip.tripId}:${tu.trip.startDate ?? ''}`, rows);
         }
         this.tripUpdates = next;
+        this.tripUpdatesEtag = res.headers.get('etag');
         this.tripUpdatesAt = Date.now();
       } catch {
         this.tripUpdatesAt = Date.now() - TRIP_UPDATES_MAX_AGE_MS + 20_000; // retry in 20 s

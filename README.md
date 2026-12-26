@@ -24,7 +24,7 @@ Everything runs in the browser; the site is fully static.
 | Piece | Where | What |
 |---|---|---|
 | Static network data | `public/data/` built by `scripts/build-data.ts` (nightly in GitHub Actions) | Bus, tram and ferry routes, stops, simplified street shapes, ferry timetables (`network.json`) and per-route bus and tram timetables (`stoptimes/`), extracted from the national GTFS `https://gtfs.ovapi.nl/nl/gtfs-nl.zip` via HTTP range requests. |
-| Live data | `https://gtfs.ovapi.nl/nl/vehiclePositions.pb` and `tripUpdates.pb` (OVapi GTFS-realtime, NDOV open data) | Fetched through a small CORS relay (`worker/`, a Cloudflare Worker), because the feeds send no CORS headers. The worker caches them for 10 s / 30 s, so all visitors share one upstream request. |
+| Live data | `https://gtfs.ovapi.nl/nl/vehiclePositions.pb` and `tripUpdates.pb` (OVapi GTFS-realtime, NDOV open data) | Fetched through a small CORS relay (`worker/`, a Cloudflare Worker), because the feeds send no CORS headers. OVapi publishes them once a minute and refuses clients that ask too often, so all visitors share one cached copy and the worker only asks again when a new edition is due, backing off after a refusal. |
 | Engine | `src/app/engine/` | Decodes the protobuf feeds, keeps Amsterdam buses, trams and ferries, moves vehicles to their GPS positions, estimates ferries, builds trip details. |
 
 **Real-time movement:** buses and trams report GPS about once a minute, and that position always leads. When

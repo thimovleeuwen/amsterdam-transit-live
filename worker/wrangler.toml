@@ -2,6 +2,10 @@ name = "amsterdam-transit-feed"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 
+# Keep logs, so refusals by OVapi can be looked up in the Cloudflare dashboard.
+[observability]
+enabled = true
+
 [vars]
 # Restrict to your GitHub Pages origin, e.g. "https://<username>.github.io" ("*" allows any site).
 ALLOWED_ORIGINS = "https://thimovleeuwen.github.io,http://localhost:4200"
